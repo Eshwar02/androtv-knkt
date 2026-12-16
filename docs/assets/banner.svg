@@ -55,7 +55,6 @@
       .ledRed { animation: ledPulse 2.6s ease-in-out infinite; }
       .ledGreen { animation: ledPulse 2.6s ease-in-out 0.6s infinite; }
       .sweep { animation: sweep 3.8s ease-in-out infinite; }
-      .hint { animation: hintFloat 1.8s ease-in-out infinite; }
       .signal { animation: signal 2.4s ease-in-out infinite; }
       .signal2 { animation-delay: 0.8s; }
       .signal3 { animation-delay: 1.6s; }
@@ -78,18 +77,13 @@
         76% { opacity: 0.95; }
         88%, 100% { transform: translateY(470px); opacity: 0; }
       }
-      @keyframes hintFloat {
-        0%, 100% { transform: translateY(0); opacity: 0.55; }
-        50% { transform: translateY(-9px); opacity: 1; }
-      }
       @keyframes signal {
         0%, 100% { opacity: 0.2; }
         50% { opacity: 0.9; }
       }
       @media (prefers-reduced-motion: reduce) {
-        .ring, .glow, .ledRed, .ledGreen, .sweep, .hint, .signal { animation: none; }
+        .ring, .glow, .ledRed, .ledGreen, .sweep, .signal { animation: none; }
         .sweep { opacity: 0.55; transform: translateY(190px); }
-        .hint { opacity: 0.75; }
       }
     </style>
   </defs>
@@ -165,11 +159,5 @@
     <g clip-path="url(#remoteClip)">
       <rect class="sweep" x="0" y="-140" width="160" height="130" fill="url(#sweepGrad)"/>
     </g>
-  </g>
-
-  <!-- Swipe hint -->
-  <g class="hint">
-    <path d="M1100 312 v-26 m-9 9 l9 -9 l9 9" fill="none" stroke="#5FE3C0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="1120" y="310" class="hintText">Swipe up</text>
   </g>
 </svg>
