@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">androtv-connect</title>
+  <desc id="desc">Animated banner: a phone remote sweeps with light and powers on to control an Android TV.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#060E0D"/>
+      <stop offset="0.55" stop-color="#0B1B19"/>
+      <stop offset="1" stop-color="#07110F"/>
+    </linearGradient>
+    <radialGradient id="glowTeal" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#137C73" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#137C73" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRed" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#FF2D2D" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FF2D2D" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.62" stop-color="#D9FFF7"/>
+      <stop offset="1" stop-color="#5FE3C0"/>
+    </linearGradient>
+    <linearGradient id="sweepGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF2D2D" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="#FF2D2D" stop-opacity="0.72"/>
+      <stop offset="0.55" stop-color="#22E06B" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#22E06B" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="pillGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C3532"/>
+      <stop offset="1" stop-color="#122220"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#5FE3C0" fill-opacity="0.12"/>
+    </pattern>
+    <clipPath id="remoteClip">
+      <rect x="0" y="0" width="160" height="320" rx="34"/>
+    </clipPath>
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+
+    <style>
+      .title { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 66px; font-weight: 800; letter-spacing: -2px; }
+      .eyebrow { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 2.6px; fill: #5FE3C0; }
+      .subtitle { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 21px; font-weight: 500; fill: #C4D8D3; }
+      .muted { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; fill: #8FA9A3; }
+      .pillText { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; fill: #E8FFFA; }
+      .hintText { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 600; fill: #C4D8D3; }
+
+      .ring { transform-box: fill-box; transform-origin: center; animation: ring 3.6s ease-out infinite; }
+      .ring2 { animation-delay: 1.8s; }
+      .glow { animation: breathe 4s ease-in-out infinite; }
+      .ledRed { animation: ledPulse 2.6s ease-in-out infinite; }
+      .ledGreen { animation: ledPulse 2.6s ease-in-out 0.6s infinite; }
+      .sweep { animation: sweep 3.8s ease-in-out infinite; }
+      .hint { animation: hintFloat 1.8s ease-in-out infinite; }
+      .signal { animation: signal 2.4s ease-in-out infinite; }
+      .signal2 { animation-delay: 0.8s; }
+      .signal3 { animation-delay: 1.6s; }
+
+      @keyframes ring {
+        0% { transform: scale(0.82); opacity: 0.42; }
+        100% { transform: scale(1.18); opacity: 0; }
+      }
+      @keyframes breathe {
+        0%, 100% { opacity: 0.65; }
+        50% { opacity: 1; }
+      }
+      @keyframes ledPulse {
+        0%, 100% { opacity: 0.5; }
+        50% { opacity: 1; }
+      }
+      @keyframes sweep {
+        0%, 14% { transform: translateY(0); opacity: 0; }
+        22% { opacity: 0.95; }
+        76% { opacity: 0.95; }
+        88%, 100% { transform: translateY(470px); opacity: 0; }
+      }
+      @keyframes hintFloat {
+        0%, 100% { transform: translateY(0); opacity: 0.55; }
+        50% { transform: translateY(-9px); opacity: 1; }
+      }
+      @keyframes signal {
+        0%, 100% { opacity: 0.2; }
+        50% { opacity: 0.9; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .ring, .glow, .ledRed, .ledGreen, .sweep, .hint, .signal { animation: none; }
+        .sweep { opacity: 0.55; transform: translateY(190px); }
+        .hint { opacity: 0.75; }
+      }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="400" fill="url(#bg)"/>
+  <rect width="1200" height="400" fill="url(#dots)"/>
+  <circle cx="960" cy="170" r="270" fill="url(#glowTeal)" class="glow"/>
+  <circle cx="300" cy="360" r="240" fill="url(#glowRed)"/>
+
+  <!-- Eyebrow + title block -->
+  <rect x="80" y="64" width="282" height="30" rx="15" fill="#0F2B27" stroke="#1C4B44"/>
+  <circle cx="99" cy="79" r="4" fill="#22E06B" class="ledGreen"/>
+  <text x="112" y="84" class="eyebrow">ANDROID TV REMOTE V2 · LOCAL FIRST</text>
+
+  <text x="80" y="168" class="title" fill="url(#titleGrad)">androtv-connect</text>
+  <text x="82" y="214" class="subtitle">One calm, local-first remote for Android TV &amp; Google TV.</text>
+  <text x="82" y="247" class="muted">Touchpad · air mouse · presenter mode · voice assistant — over your own Wi-Fi.</text>
+
+  <!-- Feature pills -->
+  <g>
+    <rect x="80" y="292" width="138" height="38" rx="19" fill="url(#pillGrad)" stroke="#1E4A43"/>
+    <text x="149" y="317" text-anchor="middle" class="pillText">Touchpad</text>
+
+    <rect x="230" y="292" width="146" height="38" rx="19" fill="url(#pillGrad)" stroke="#1E4A43"/>
+    <text x="303" y="317" text-anchor="middle" class="pillText">Air mouse</text>
+
+    <rect x="388" y="292" width="150" height="38" rx="19" fill="url(#pillGrad)" stroke="#1E4A43"/>
+    <text x="463" y="317" text-anchor="middle" class="pillText">Presenter</text>
+
+    <rect x="550" y="292" width="146" height="38" rx="19" fill="url(#pillGrad)" stroke="#1E4A43"/>
+    <text x="623" y="317" text-anchor="middle" class="pillText">Assistant</text>
+  </g>
+
+  <!-- Subtle signal arcs near the remote -->
+  <g fill="none" stroke="#5FE3C0" stroke-width="2.5" stroke-linecap="round" opacity="0.5">
+    <path d="M1035 88 q34 -34 68 0" class="signal"/>
+    <path d="M1020 68 q54 -54 108 0" class="signal signal2"/>
+    <path d="M1005 48 q74 -74 148 0" class="signal signal3"/>
+  </g>
+
+  <!-- Glow rings + remote device -->
+  <circle cx="985" cy="205" r="188" fill="none" stroke="#22E06B" stroke-width="2" class="ring"/>
+  <circle cx="985" cy="205" r="188" fill="none" stroke="#5FE3C0" stroke-width="1.5" class="ring ring2"/>
+  <circle cx="985" cy="205" r="150" fill="#137C73" opacity="0.12" filter="url(#softGlow)" class="glow"/>
+
+  <g transform="translate(905, 38)">
+    <!-- remote body -->
+    <rect x="0" y="0" width="160" height="320" rx="34" fill="#161616"/>
+    <rect x="1" y="1" width="158" height="318" rx="33" fill="none" stroke="#31504A" stroke-width="2"/>
+
+    <!-- LEDs -->
+    <circle cx="58" cy="34" r="15" fill="#FF2D2D" opacity="0.28" filter="url(#softGlow)" class="ledRed"/>
+    <circle cx="102" cy="34" r="15" fill="#22E06B" opacity="0.28" filter="url(#softGlow)" class="ledGreen"/>
+    <circle cx="58" cy="34" r="6" fill="#FF2D2D" class="ledRed"/>
+    <circle cx="102" cy="34" r="6" fill="#22E06B" class="ledGreen"/>
+
+    <!-- D-pad -->
+    <circle cx="80" cy="124" r="44" fill="#1F1F1F"/>
+    <circle cx="80" cy="124" r="15" fill="#2B2B2B"/>
+
+    <!-- small buttons -->
+    <g fill="#262626">
+      <circle cx="50" cy="196" r="11"/><circle cx="80" cy="196" r="11"/><circle cx="110" cy="196" r="11"/>
+      <circle cx="50" cy="228" r="11"/><circle cx="80" cy="228" r="11"/><circle cx="110" cy="228" r="11"/>
+      <circle cx="50" cy="260" r="11"/><circle cx="80" cy="260" r="11"/><circle cx="110" cy="260" r="11"/>
+    </g>
+
+    <!-- bottom bar -->
+    <rect x="50" y="288" width="60" height="9" rx="4.5" fill="#2E2E2E"/>
+
+    <!-- animated sweep clipped to the body -->
+    <g clip-path="url(#remoteClip)">
+      <rect class="sweep" x="0" y="-140" width="160" height="130" fill="url(#sweepGrad)"/>
+    </g>
+  </g>
+
+  <!-- Swipe hint -->
+  <g class="hint">
+    <path d="M1100 312 v-26 m-9 9 l9 -9 l9 9" fill="none" stroke="#5FE3C0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="1120" y="310" class="hintText">Swipe up</text>
+  </g>
+</svg>

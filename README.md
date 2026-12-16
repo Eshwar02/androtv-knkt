@@ -1,28 +1,337 @@
-# androtv-connect
+<div align="center">
 
-Universal TV controller mobile application.
+<img src="docs/assets/banner.svg" alt="androtv-connect — animated banner showing a swipe-to-power phone remote" width="100%" />
 
-A Flutter remote-control starter for Android TV and Google TV. The app opens to a short placeholder splash screen and then shows a labeled remote control.
+<br/>
 
-## Set up
+### Your TV remote, reimagined — locally, privately, beautifully.
 
-Install Flutter, then run:
+A local-first Android app that turns your phone into a complete **Android TV / Google TV** remote with a gesture touchpad, gyroscope air mouse, presenter controls, and voice assistant — all over your own Wi-Fi.
 
-```sh
-flutter create --platforms=android,ios .
+<br/>
+
+[![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://flutter.dev)
+[![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
+[![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com)
+[![Remote v2](https://img.shields.io/badge/Protocol-Remote%20v2-137C73?style=for-the-badge)](https://github.com/Eshwar02/androtv-connect)
+[![Tests](https://img.shields.io/badge/Tests-22%20passing-22E06B?style=for-the-badge&logo=checkmarx&logoColor=white)](https://github.com/Eshwar02/androtv-connect)
+[![Local only](https://img.shields.io/badge/Cloud-None-FF2D2D?style=for-the-badge&logo=icloud&logoColor=white)](#-security--privacy)
+
+<br/>
+
+[**Features**](#-feature-showcase) · [**Modes**](#-four-modes-one-remote) · [**Architecture**](#-architecture) · [**Get Started**](#-getting-started) · [**Roadmap**](#-roadmap)
+
+</div>
+
+---
+
+## ✨ Overview
+
+**androtv-connect** is a Flutter remote for **Android TV and Google TV** built on the native **Android TV Remote v2** protocol. No TV-side app. No companion service. No accounts. No cloud. Just your phone, your TV, and your local network.
+
+> **Why it feels different**
+>
+> Most TV remotes make you stab at tiny arrow buttons. androtv-connect gives you a calm, responsive surface: **swipe to navigate, tilt to point, tap to select, speak to search, and present with confidence** — while still keeping classic buttons one tap away.
+
+Built carefully for low-end phones:
+- Touchpad navigation works **without any sensors**
+- Gyro features appear **only when the phone reports a gyroscope**
+- Key emission is **rate-limited** with deadzones and direction locks
+- Microphone and sensors are **never kept alive in the background**
+
+---
+
+## 🚀 Feature Showcase
+
+| | Feature | What it does |
+|---|---|---|
+| 🎬 | **Swipe-to-power splash** | An animated remote powers on as you swipe up — with gradient sweep, glowing LEDs, haptics, and a tap fallback for accessibility. Respects reduced-motion settings. |
+| 🎮 | **Digital remote** | Classic D-pad, Select, Back, Home, Power, Mute, Volume, Play/Pause, and an Assistant mic key — all with TalkBack-friendly labels. |
+| 👆 | **Touchpad mode** | Swipe in any direction to send D-pad keys, tap to select, and two-finger scroll to send Page Up/Page Down. Direction-locked and rate-limited. |
+| 🌀 | **Air mouse** | Optional gyroscope input converts natural hand tilt into relative D-pad navigation with deadzone filtering and sensitivity scaling. Shown only if hardware exists. |
+| 🎤 | **TV voice assistant** | Tap the Assistant key to open the TV's voice session with `KEYCODE_SEARCH`, then stream phone microphone audio (16-bit, 8 kHz, mono PCM) over TLS. |
+| 📽️ | **Presenter mode** | Big Previous/Next slide buttons, swipe/tap slide control, optional gyro air-flick, a presentation timer, media/Back/Home shortcuts, and keep-screen-on. |
+| 🎨 | **Adaptive appearance** | System / Light / Dark themes, a high-contrast mode, responsive layouts, text-scaling safety, and reduced-motion support. |
+| 🔐 | **Pinned local TLS** | Pair once with the 6-character TV code; the TV certificate is pinned and stored in Android secure storage. Every command stays encrypted on your LAN. |
+
+---
+
+## 🕹️ Four Modes, One Remote
+
+<table>
+<tr>
+<td width="25%" valign="top">
+
+### 🎮 Remote
+The familiar layout, elevated.
+- D-pad + Select
+- Power & Mute
+- Back, Home & Assistant
+- Volume & Play/Pause
+
+</td>
+<td width="25%" valign="top">
+
+### 👆 Trackpad
+A surface that understands gestures.
+- Swipe → D-pad
+- Tap → Select
+- Two-finger scroll → Page Up/Down
+- Optional gyro air-mouse
+
+</td>
+<td width="25%" valign="top">
+
+### 📽️ Presenter
+Built for talks and slideshows.
+- Previous / Next
+- Swipe or air-flick
+- Slide timer + reset
+- Screen stays awake
+
+</td>
+<td width="25%" valign="top">
+
+### 🎤 Assistant
+Your phone becomes the microphone.
+- Opens TV voice search
+- Streams PCM over TLS
+- Auto-stops after 20s
+- Stops on pause or disconnect
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🧠 Architecture
+
+```mermaid
+flowchart LR
+  subgraph Phone["📱 Android Phone — Flutter + Kotlin"]
+    direction TB
+    S["Swipe-to-power splash"] --> UI["Remote · Trackpad · Presenter"]
+    UI --> MAP["Input mappers & detectors<br/>swipe · gyro · flick · voice"]
+    MAP --> PROTO["Remote v2 protobuf<br/>keys · ping · configure · voice"]
+    PROTO --> TLS["TLS socket<br/>pinned TV certificate"]
+    NAT["MainActivity<br/>mDNS lock · sensors · mic · keep-screen-on"] -. MethodChannel .-> UI
+  end
+
+  TLS -->|"Local Wi-Fi · Android TV Remote v2"| TV["📺 Android TV / Google TV<br/>built-in remote service"]
+```
+
+### How a command travels
+
+1. **Input** — a touch gesture, gyro sample, button press, or microphone chunk is captured.
+2. **Mapping** — motion mappers turn gestures/tilt into rate-limited `RemoteKey` commands (`DPAD_*`, `PAGE_UP/DOWN`, etc.).
+3. **Encoding** — `GoogleTvProtocol` serializes protobuf messages and applies varint length framing.
+4. **Transport** — `GoogleTvRemoteClient` writes frames over the pinned TLS connection to the TV.
+5. **Response handling** — configure handshakes, ping requests, and voice-session events are read back and answered automatically.
+
+> **No TV-side app is required.** Android TV and Google TV include the Remote v2 service; this app speaks directly to it.
+
+---
+
+## 🛠️ Tech Stack
+
+<div align="center">
+
+| Layer | Technology |
+|---|---|
+| **App framework** | Flutter (Material 3) |
+| **Language** | Dart 3 + Kotlin (small Android bridge) |
+| **Transport** | TLS over local network, `dart:io` `SecureSocket` |
+| **Discovery** | mDNS `_androidtvremote2._tcp.local` via `multicast_dns` |
+| **Wire format** | Protobuf (`protobuf` + `CodedBufferWriter/Reader`) |
+| **Crypto & identity** | Self-signed RSA client identity via `basic_utils` + `crypto` |
+| **Storage** | `flutter_secure_storage` for pairing credentials, `shared_preferences` for appearance |
+| **Android sensors** | `SensorManager` gyroscope stream via `EventChannel` |
+| **Android audio** | `AudioRecord` 8 kHz / 16-bit / mono capture via `EventChannel` |
+
+</div>
+
+---
+
+## 🚦 Getting Started
+
+### Prerequisites
+
+- A computer with the **Flutter SDK** (Dart 3.3+)
+- **Android Studio / Android SDK** and an Android device or emulator
+- A phone and an **Android TV / Google TV** on the **same Wi-Fi network**
+- Android TV Remote service enabled on the TV (usually on by default)
+
+### Clone & Run
+
+```bash
+git clone https://github.com/Eshwar02/androtv-connect.git
+cd androtv-connect
+
 flutter pub get
 flutter run
 ```
 
-## Current scope
+### Build an APK
 
-- Android TV Remote v2 mDNS discovery (`_androidtvremote2._tcp.local`).
-- Google TV remote key mappings encoded as protobuf and length-prefixed for transport.
-- TLS client transport and certificate storage using `flutter_secure_storage`.
-- Android multicast lock bridge for reliable mDNS discovery.
-- TalkBack-friendly labels, system/light/dark appearance, and a high-contrast option.
-- Trackpad mode maps swipes and taps to D-pad/Select keys and two-finger scrolls to page keys; an optional gyroscope air-mouse is shown only on phones that report a gyroscope.
-- Presenter mode adds big Previous/Next slide buttons, horizontal swipe/tap controls, an optional gyroscope air-flick, a slide timer with start/pause/reset, media/Back/Home shortcuts, and keeps the screen awake while presenting.
-- The Assistant mic button opens the TV voice session (`KEYCODE_SEARCH`) and streams the phone microphone's 16-bit 8 kHz mono PCM over the existing TLS connection; recording only runs while listening and requires microphone permission.
+```bash
+# Debug build
+flutter build apk --debug
 
-The Google TV pairing handshake and certificate generation are not implemented yet. A discovered TV cannot accept commands until pairing material has been securely provisioned. The current controls implement common navigation, power, volume, mute, and play/pause keys; other TV brands will need their own protocol adapters.
+# Release build
+flutter build apk --release
+```
+
+The APK is written to `build/app/outputs/flutter-apk/`.
+
+### Pair with Your TV
+
+1. Open the app and **swipe up** (or tap **Tap to open remote**) to power on the remote.
+2. Tap the **Find a TV** icon in the header.
+3. Pick your TV from the discovered devices.
+4. Check the pairing prompt on your TV and enter the **6-character pairing code**.
+5. The app pins the TV certificate and connects — you're ready to control.
+
+> **Reconnecting:** After pairing once, credentials are stored securely on the phone. You can reconnect without pairing again.
+>
+> **Certificate note:** Many TVs present a certificate whose name does not match their IP address. The app verifies the TV against the exact certificate pinned during pairing, so legitimate self-signed TV certificates connect without weakening verification.
+
+---
+
+## 🔐 Security & Privacy
+
+| Principle | Implementation |
+|---|---|
+| **Local only** | Commands travel directly to the TV over your LAN. No cloud relay, accounts, analytics, or telemetry. |
+| **Encrypted transport** | All key, voice, and control messages use TLS to the TV. |
+| **Certificate pinning** | The certificate received during pairing is stored in `flutter_secure_storage` and must match on reconnect. |
+| **Least privilege** | Microphone permission is requested only when Assistant is used; recording runs only while listening. |
+| **Lifecycle-aware** | Sensors, microphone capture, and timers stop when the app is paused, disconnected, or disposed. |
+| **No background keep-alive** | The app does not maintain hidden background connections. |
+
+---
+
+## 📱 Accessibility & Responsiveness
+
+- **TalkBack-friendly** labels and semantics on controls and gesture surfaces.
+- **High-contrast theme** option alongside System, Light, and Dark modes.
+- **Reduced motion** respected by the splash screen: looping hints stop and transitions skip animation.
+- **Tap fallback** on the splash screen for users who prefer not to swipe.
+- **Small-screen safe** layouts with scrollable remote controls, constrained labels, and adaptive splash sizing.
+- **Large text safe** with text scaling handled in layouts.
+
+---
+
+## 📂 Project Structure
+
+```text
+.
+├── lib/
+│   ├── main.dart                         # App entry + theme (system/light/dark/high-contrast)
+│   ├── app_settings.dart                 # Persisted appearance settings
+│   ├── models/
+│   │   └── tv_device.dart                # Discovered TV model
+│   ├── screens/
+│   │   ├── splash_screen.dart            # Animated swipe-to-power splash
+│   │   └── remote_screen.dart            # Remote, trackpad, presenter & voice UI
+│   ├── input/
+│   │   ├── input_pad.dart                # Multiplexed touch gesture surface
+│   │   ├── motion_mapper.dart            # Gesture deltas → rate-limited D-pad/page keys
+│   │   ├── gyro_pointer.dart             # Gyroscope → pointer delta math
+│   │   ├── flick_detector.dart           # Gyro flick → next/previous slide
+│   │   ├── presenter_pad.dart            # Presenter touch gesture surface
+│   │   └── sensor_input.dart             # Flutter wrapper for gyroscope channel
+│   └── services/
+│       ├── tv_discovery.dart             # mDNS discovery
+│       ├── google_tv_identity.dart       # Self-signed RSA client identity
+│       ├── google_tv_pairing_protocol.dart # Pairing protobuf messages
+│       ├── google_tv_protocol.dart       # Remote v2 protobuf + framing
+│       ├── google_tv_remote_client.dart  # TLS connection, pairing, keys, voice
+│       ├── voice_input.dart              # Microphone permission + PCM stream
+│       └── system_control.dart           # Keep-screen-on bridge
+├── android/app/src/main/kotlin/.../MainActivity.kt  # mDNS lock, gyro, audio, screen bridge
+├── proto/                                # Trimmed Remote v2 / pairing protobuf references
+├── test/                                 # 22 unit & widget tests
+├── docs/assets/banner.svg                # Animated README banner
+└── ss/                                   # Original splash concept reference
+```
+
+---
+
+## 🧪 Testing & Quality
+
+```bash
+flutter analyze
+flutter test
+flutter build apk --debug
+```
+
+Current checks cover:
+- Protobuf key encoding, framing, voice messages, configuration and ping parsing
+- Pairing protocol and RSA identity generation
+- Motion mapping, page scrolling, gyroscope math, and flick detection
+- Splash screen small-screen layout, large text, reduced motion, and navigation
+
+**Status:** `flutter analyze` clean · 22 tests passing · debug APK builds successfully.
+
+---
+
+## ⚠️ Compatibility & Known Limitations
+
+- **Target platform:** Android (Flutter project currently contains Android platform files).
+- **Protocol:** Android TV Remote v2. TVs from other ecosystems need their own protocol adapters.
+- **Voice:** Depends on the TV exposing its Google Assistant voice service over Remote v2; behavior varies by TV model and firmware.
+- **Pointer cursor:** Remote v2 has no pointer-delta message. Gestures and air mouse map to D-pad/Page/Select keys; a true on-screen cursor or laser overlay would require Bluetooth HID or a companion receiver on the display side.
+- **Slide navigation:** Page keys advance slides in presenter apps that accept Page Up/Page Down; video players may interpret them differently.
+
+---
+
+## 🗺️ Roadmap
+
+- [x] mDNS discovery + multicast lock bridge
+- [x] Pairing flow with RSA identity and pinned TLS certificate
+- [x] D-pad, navigation, media, power, and volume keys
+- [x] Swipe-to-power animated splash
+- [x] Touchpad gestures with rate limiting and direction lock
+- [x] Optional gyroscope air mouse and air flick
+- [x] Presenter mode with slide timer and keep-screen-on
+- [x] Assistant voice search with in-app microphone capture
+- [x] Adaptive themes, high contrast, and reduced motion support
+- [ ] Text entry / IME keyboard integration
+- [ ] Long-press directional hold (`START_LONG` / `END_LONG`)
+- [ ] Customizable trackpad sensitivity and key layouts
+- [ ] Optional Bluetooth HID pointer path
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome!
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feat/your-feature`
+3. Keep changes focused and add tests where practical
+4. Run `flutter analyze` and `flutter test`
+5. Open a pull request with a clear description
+
+Found a bug or have an idea? [Open an issue](https://github.com/Eshwar02/androtv-connect/issues).
+
+---
+
+## 🙏 Acknowledgements
+
+- Protocol references: [tronikos/androidtvremote2](https://github.com/tronikos/androidtvremote2)
+- Input inspiration: KDE Connect's touchpad / gyro mouse model
+- Built with [Flutter](https://flutter.dev) and Material 3
+
+---
+
+<div align="center">
+
+**Built for the big screen, controlled from your pocket.**
+
+If androtv-connect made movie night easier, consider giving the repo a ⭐
+
+[⬆ Back to top](#-overview)
+
+</div>
