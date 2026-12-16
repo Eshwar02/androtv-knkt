@@ -5,12 +5,17 @@ import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
 import '../input/input_pad.dart';
+import '../input/presenter_pad.dart';
 import '../input/sensor_input.dart';
 import '../models/tv_device.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
 import '../services/google_tv_identity.dart';
+import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
+import '../services/voice_input.dart';
+
+enum _RemoteMode { buttons, trackpad, presenter }
 
 class RemoteScreen extends StatefulWidget {
   const RemoteScreen({required this.settings, super.key});
@@ -21,21 +26,31 @@ class RemoteScreen extends StatefulWidget {
   State<RemoteScreen> createState() => _RemoteScreenState();
 }
 
-class _RemoteScreenState extends State<RemoteScreen> {
+class _RemoteScreenState extends State<RemoteScreen>
+    with WidgetsBindingObserver {
   final _discovery = TvDiscovery();
   final _remote = GoogleTvRemoteClient();
   final _sensor = SensorInput();
+  final _voice = VoiceInput();
   late final Stream<GyroSample> _gyroStream = _sensor.gyroscope();
   TvDevice? _selectedDevice;
   bool _isScanning = false;
-  bool _trackpadMode = false;
+  _RemoteMode _mode = _RemoteMode.buttons;
   bool _gyroAvailable = false;
   bool _gyroEnabled = false;
   DateTime _lastInputHint = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _voiceListening = false;
+  bool _voiceStarting = false;
+  StreamSubscription<Uint8List>? _voiceSubscription;
+  Timer? _voiceTimeout;
+  bool _presenterTimerRunning = false;
+  Duration _presenterElapsed = Duration.zero;
+  Timer? _presenterTicker;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_checkGyroscope());
   }
 
@@ -44,11 +59,127 @@ class _RemoteScreenState extends State<RemoteScreen> {
     if (mounted) setState(() => _gyroAvailable = available);
   }
 
-  void _toggleTrackpad() {
+  void _toggleMode(_RemoteMode mode) {
+    final next = _mode == mode ? _RemoteMode.buttons : mode;
+    if (_voiceListening) unawaited(_stopVoice());
     setState(() {
-      _trackpadMode = !_trackpadMode;
-      if (!_trackpadMode) _gyroEnabled = false;
+      _mode = next;
+      if (next == _RemoteMode.buttons) _gyroEnabled = false;
+      if (next != _RemoteMode.presenter) {
+        _presenterTicker?.cancel();
+        _presenterTicker = null;
+        _presenterTimerRunning = false;
+      }
     });
+    unawaited(SystemControl.setKeepScreenOn(next == _RemoteMode.presenter));
+  }
+
+  Future<void> _toggleVoice() async {
+    if (_voiceStarting) return;
+    if (_voiceListening) {
+      await _stopVoice();
+      return;
+    }
+    if (!_remote.isConnected) {
+      _hintInputOnce('Find and pair with a TV before using the remote.');
+      return;
+    }
+    if (!await _voice.hasMicrophone()) {
+      if (mounted) _showMessage('This device has no microphone.');
+      return;
+    }
+    final granted = await _voice.requestPermission();
+    if (!granted) {
+      if (mounted) {
+        _showMessage('Microphone permission is needed for voice search.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _voiceStarting = true);
+    try {
+      await _remote.startVoice();
+      final captures = await _voice.startCapture();
+      if (!captures) {
+        await _remote.endVoice();
+        if (mounted) _showMessage('Could not start microphone capture.');
+        return;
+      }
+      if (!mounted) {
+        await _voice.stopCapture();
+        await _remote.endVoice();
+        return;
+      }
+      _voiceSubscription = _voice.pcmChunks().listen(
+        (chunk) {
+          unawaited(_remote.sendVoiceChunk(chunk).catchError((_) {}));
+        },
+        onError: (_) {},
+      );
+      _voiceTimeout = Timer(
+        const Duration(seconds: 20),
+        () => unawaited(_stopVoice()),
+      );
+      setState(() => _voiceListening = true);
+      _showMessage('Listening… tap the mic to stop.');
+    } catch (error) {
+      await _voice.stopCapture();
+      await _remote.endVoice();
+      if (mounted) _showMessage('Voice search unavailable: $error');
+    } finally {
+      if (mounted) setState(() => _voiceStarting = false);
+    }
+  }
+
+  Future<void> _stopVoice() async {
+    final wasListening = _voiceListening;
+    _voiceListening = false;
+    _voiceTimeout?.cancel();
+    _voiceTimeout = null;
+    final subscription = _voiceSubscription;
+    _voiceSubscription = null;
+    await subscription?.cancel();
+    await _voice.stopCapture();
+    await _remote.endVoice();
+    if (mounted && wasListening) setState(() {});
+  }
+
+  void _togglePresenterTimer() {
+    setState(() => _presenterTimerRunning = !_presenterTimerRunning);
+    _presenterTicker?.cancel();
+    if (_presenterTimerRunning) {
+      _presenterTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) {
+          setState(() => _presenterElapsed += const Duration(seconds: 1));
+        }
+      });
+    } else {
+      _presenterTicker = null;
+    }
+  }
+
+  void _resetPresenterTimer() {
+    _presenterTicker?.cancel();
+    _presenterTicker = null;
+    setState(() {
+      _presenterTimerRunning = false;
+      _presenterElapsed = Duration.zero;
+    });
+  }
+
+  String _formatDuration(Duration duration) {
+    final hours = duration.inHours;
+    final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
+    return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      unawaited(_stopVoice());
+      if (_presenterTimerRunning) _togglePresenterTimer();
+    }
   }
 
   Future<void> _sendPadKey(RemoteKey key) async {
@@ -252,7 +383,12 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
   @override
   void dispose() {
-    _remote.disconnect();
+    WidgetsBinding.instance.removeObserver(this);
+    _voiceTimeout?.cancel();
+    _presenterTicker?.cancel();
+    unawaited(_voiceSubscription?.cancel());
+    unawaited(_voice.stopCapture().then((_) => _remote.disconnect()));
+    unawaited(SystemControl.setKeepScreenOn(false));
     super.dispose();
   }
 
@@ -264,11 +400,24 @@ class _RemoteScreenState extends State<RemoteScreen> {
         title: const Text('TV Remote'),
         actions: [
           IconButton(
-            tooltip: _trackpadMode
+            tooltip: _mode == _RemoteMode.trackpad
                 ? 'Show remote buttons'
                 : 'Open trackpad and air mouse',
-            onPressed: _toggleTrackpad,
-            icon: Icon(_trackpadMode ? Icons.gamepad : Icons.touch_app),
+            onPressed: () => _toggleMode(_RemoteMode.trackpad),
+            icon: Icon(
+              _mode == _RemoteMode.trackpad ? Icons.gamepad : Icons.touch_app,
+            ),
+          ),
+          IconButton(
+            tooltip: _mode == _RemoteMode.presenter
+                ? 'Show remote buttons'
+                : 'Open presenter mode',
+            onPressed: () => _toggleMode(_RemoteMode.presenter),
+            icon: Icon(
+              _mode == _RemoteMode.presenter
+                  ? Icons.present_to_all
+                  : Icons.slideshow,
+            ),
           ),
           IconButton(
             tooltip: 'Appearance settings',
@@ -320,9 +469,11 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   ),
                   const SizedBox(height: 18),
                   Expanded(
-                    child: _trackpadMode
-                        ? _buildTrackpad(colorScheme)
-                        : _buildButtons(colorScheme),
+                    child: switch (_mode) {
+                      _RemoteMode.buttons => _buildButtons(colorScheme),
+                      _RemoteMode.trackpad => _buildTrackpad(colorScheme),
+                      _RemoteMode.presenter => _buildPresenter(colorScheme),
+                    },
                   ),
                 ],
               ),
@@ -370,6 +521,16 @@ class _RemoteScreenState extends State<RemoteScreen> {
               icon: Icons.home_outlined,
               onPressed: () => _send(RemoteKey.home),
             ),
+            const SizedBox(width: 18),
+            _RoundControl(
+              label: _voiceListening ? 'Listening' : 'Assistant',
+              icon: _voiceListening ? Icons.mic : Icons.mic_none,
+              onPressed: () {
+                if (!_voiceStarting) unawaited(_toggleVoice());
+              },
+              color: _voiceListening ? colorScheme.primary : null,
+              foreground: _voiceListening ? colorScheme.onPrimary : null,
+            ),
           ],
         ),
         const SizedBox(height: 18),
@@ -394,6 +555,105 @@ class _RemoteScreenState extends State<RemoteScreen> {
           ],
         ),
         const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _buildPresenter(ColorScheme colorScheme) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Icon(Icons.timer_outlined, color: colorScheme.primary),
+            const SizedBox(width: 8),
+            Text(
+              _formatDuration(_presenterElapsed),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const Spacer(),
+            IconButton.filledTonal(
+              tooltip: _presenterTimerRunning
+                  ? 'Pause presentation timer'
+                  : 'Start presentation timer',
+              onPressed: _togglePresenterTimer,
+              icon: Icon(
+                _presenterTimerRunning ? Icons.pause : Icons.play_arrow,
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Reset presentation timer',
+              onPressed:
+                  _presenterElapsed == Duration.zero &&
+                      !_presenterTimerRunning
+                  ? null
+                  : _resetPresenterTimer,
+              icon: const Icon(Icons.restart_alt),
+            ),
+          ],
+        ),
+        if (_gyroAvailable)
+          FilterChip(
+            avatar: const Icon(Icons.screen_rotation, size: 18),
+            label: const Text('Air flick'),
+            selected: _gyroEnabled,
+            onSelected: (selected) => setState(() => _gyroEnabled = selected),
+          )
+        else
+          Text(
+            'Presenter mode',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: PresenterPad(
+            onKey: (key) => unawaited(_sendPadKey(key)),
+            gyroscope: _gyroEnabled ? _gyroStream : null,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () => unawaited(_sendPadKey(RemoteKey.pageUp)),
+                icon: const Icon(Icons.skip_previous),
+                label: const Text('Previous'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => unawaited(_sendPadKey(RemoteKey.pageDown)),
+                icon: const Icon(Icons.skip_next),
+                label: const Text('Next'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _RoundControl(
+              label: 'Back',
+              icon: Icons.arrow_back,
+              onPressed: () => _send(RemoteKey.back),
+            ),
+            const SizedBox(width: 18),
+            _RoundControl(
+              label: 'Play or pause',
+              icon: Icons.play_arrow,
+              onPressed: () => _send(RemoteKey.playPause),
+            ),
+            const SizedBox(width: 18),
+            _RoundControl(
+              label: 'Home',
+              icon: Icons.home_outlined,
+              onPressed: () => _send(RemoteKey.home),
+            ),
+          ],
+        ),
       ],
     );
   }
