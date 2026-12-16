@@ -16,6 +16,8 @@ enum RemoteKeyCode {
   KEYCODE_POWER = 26;
   KEYCODE_MEDIA_PLAY_PAUSE = 85;
   KEYCODE_MUTE = 91;
+  KEYCODE_PAGE_UP = 92;
+  KEYCODE_PAGE_DOWN = 93;
 }
 
 enum RemoteDirection {

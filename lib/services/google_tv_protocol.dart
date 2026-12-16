@@ -14,7 +14,9 @@ enum RemoteKey {
   volumeDown(25),
   power(26),
   playPause(85),
-  mute(91);
+  mute(91),
+  pageUp(92),
+  pageDown(93);
 
   const RemoteKey(this.code);
 
