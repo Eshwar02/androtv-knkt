@@ -34,8 +34,15 @@ class GoogleTvRemoteClient {
   TvDevice? _pairingDevice;
   String? _pairingClientCertificate;
   String? _pairingServerCertificate;
+  final StreamController<IncomingTvMessage> _incomingController =
+      StreamController<IncomingTvMessage>.broadcast();
+  int _imeCounter = 0;
+  int _imeFieldCounter = 0;
 
   bool get isConnected => _socket != null;
+
+  /// Configure, ping, IME and other control messages received from the TV.
+  Stream<IncomingTvMessage> get incomingMessages => _incomingController.stream;
 
   static String _credentialKey(String host, String field) =>
       'google_tv.${Uri.encodeComponent(host)}.$field';
@@ -47,8 +54,7 @@ class GoogleTvRemoteClient {
     X509Certificate certificate,
     String storedPem,
   ) {
-    String normalize(String pem) =>
-        pem.replaceAll('\r\n', '\n').trim();
+    String normalize(String pem) => pem.replaceAll('\r\n', '\n').trim();
     return normalize(certificate.pem) == normalize(storedPem);
   }
 
@@ -126,6 +132,11 @@ class GoogleTvRemoteClient {
     if (message.pingRequest != null) {
       _writeMessage(GoogleTvProtocol.encodePingResponse(message.pingRequest!));
     }
+    if (message.imeCounter != null) _imeCounter = message.imeCounter!;
+    if (message.imeFieldCounter != null) {
+      _imeFieldCounter = message.imeFieldCounter!;
+    }
+    if (!_incomingController.isClosed) _incomingController.add(message);
     if (message.voiceSessionId != null) {
       final pending = _voiceBegin;
       if (pending != null && !pending.isCompleted) {
@@ -190,7 +201,9 @@ class GoogleTvRemoteClient {
     final device = _pairingDevice;
     final clientCertificate = _pairingClientCertificate;
     final serverCertificate = _pairingServerCertificate;
-    if (device == null || clientCertificate == null || serverCertificate == null) {
+    if (device == null ||
+        clientCertificate == null ||
+        serverCertificate == null) {
       throw StateError('Start TV pairing before entering the pairing code.');
     }
 
@@ -223,6 +236,39 @@ class GoogleTvRemoteClient {
     socket.add(
       GoogleTvProtocol.frame(
         GoogleTvProtocol.encodeKey(key, direction: direction),
+      ),
+    );
+    await socket.flush();
+  }
+
+  /// Sends typed text to the TV's focused IME text field.
+  Future<void> sendText(String text) async {
+    if (text.isEmpty) return;
+    final socket = _socket;
+    if (socket == null) {
+      throw StateError('Connect and pair with a TV before typing.');
+    }
+    socket.add(
+      GoogleTvProtocol.frame(
+        GoogleTvProtocol.encodeText(
+          text,
+          imeCounter: _imeCounter,
+          fieldCounter: _imeFieldCounter,
+        ),
+      ),
+    );
+    await socket.flush();
+  }
+
+  /// Launches an app on the TV using a deep link or package name.
+  Future<void> launchApp(String appLinkOrPackage) async {
+    final socket = _socket;
+    if (socket == null) {
+      throw StateError('Connect and pair with a TV before opening apps.');
+    }
+    socket.add(
+      GoogleTvProtocol.frame(
+        GoogleTvProtocol.encodeLaunchApp(appLinkOrPackage),
       ),
     );
     await socket.flush();
@@ -346,6 +392,8 @@ class GoogleTvRemoteClient {
     _voiceBegin = null;
     _voiceSessionId = null;
     _voiceBuffer.clear();
+    _imeCounter = 0;
+    _imeFieldCounter = 0;
     final frames = _framesSub;
     _framesSub = null;
     await frames?.cancel();
@@ -353,6 +401,11 @@ class GoogleTvRemoteClient {
     _socket = null;
     await socket?.close();
     await _closePairingSession();
+  }
+
+  Future<void> dispose() async {
+    await disconnect();
+    await _incomingController.close();
   }
 
   Future<GoogleTvIdentity> _loadOrCreateIdentity(String host) async {
@@ -402,7 +455,8 @@ class GoogleTvRemoteClient {
       );
     }
     if (!response.fields.contains(expectedField)) {
-      throw const FormatException('The TV sent an unexpected pairing response.');
+      throw const FormatException(
+          'The TV sent an unexpected pairing response.');
     }
   }
 

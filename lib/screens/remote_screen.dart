@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
-import 'cast_screen.dart';
+import '../input/game_joystick.dart';
 import '../input/input_pad.dart';
 import '../input/presenter_pad.dart';
 import '../input/sensor_input.dart';
@@ -16,8 +17,11 @@ import '../services/google_tv_identity.dart';
 import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
 import '../services/voice_input.dart';
+import 'apps_screen.dart';
+import 'cast_screen.dart';
+import 'keyboard_screen.dart';
 
-enum _RemoteMode { buttons, trackpad, presenter }
+enum _RemoteMode { buttons, trackpad, presenter, games }
 
 class RemoteScreen extends StatefulWidget {
   const RemoteScreen({required this.settings, super.key});
@@ -49,11 +53,31 @@ class _RemoteScreenState extends State<RemoteScreen>
   bool _presenterTimerRunning = false;
   Duration _presenterElapsed = Duration.zero;
   Timer? _presenterTicker;
+  StreamSubscription<IncomingTvMessage>? _incomingSub;
+  bool _imeActive = false;
+  String? _lastAutoKeyboardKey;
+  RemoteKey? _joystickDirection;
+  final Set<RemoteKey> _heldGameKeys = {};
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _incomingSub = _remote.incomingMessages.listen((message) {
+      if (!mounted) return;
+      if (message.imeActive && !_imeActive) {
+        setState(() => _imeActive = true);
+      }
+      if (!message.imeShowRequest) return;
+      final key = '${message.imeLabel ?? ''}|${message.imeFieldCounter ?? ''}';
+      if (key == _lastAutoKeyboardKey) return;
+      _lastAutoKeyboardKey = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_remote.isConnected) return;
+        final route = ModalRoute.of(context);
+        if (route != null && route.isCurrent) _openKeyboard();
+      });
+    });
     unawaited(_checkGyroscope());
   }
 
@@ -62,19 +86,48 @@ class _RemoteScreenState extends State<RemoteScreen>
     if (mounted) setState(() => _gyroAvailable = available);
   }
 
-  void _toggleMode(_RemoteMode mode) {
-    final next = _mode == mode ? _RemoteMode.buttons : mode;
+  void _setMode(_RemoteMode mode) {
+    if (_mode == mode) return;
+    if (_mode == _RemoteMode.games) _releaseGameplay();
     if (_voiceListening) unawaited(_stopVoice());
     setState(() {
-      _mode = next;
-      if (next == _RemoteMode.buttons) _gyroEnabled = false;
-      if (next != _RemoteMode.presenter) {
+      _mode = mode;
+      if (mode == _RemoteMode.buttons) _gyroEnabled = false;
+      if (mode != _RemoteMode.presenter) {
         _presenterTicker?.cancel();
         _presenterTicker = null;
         _presenterTimerRunning = false;
       }
     });
-    unawaited(SystemControl.setKeepScreenOn(next == _RemoteMode.presenter));
+    unawaited(
+      SystemControl.setKeepScreenOn(
+        mode == _RemoteMode.presenter || mode == _RemoteMode.games,
+      ),
+    );
+  }
+
+  void _openKeyboard() {
+    if (!_remote.isConnected) {
+      _hintInputOnce('Connect to your TV before using the phone keyboard.');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => KeyboardScreen(remote: _remote),
+      ),
+    );
+  }
+
+  void _openApps() {
+    if (!_remote.isConnected) {
+      _hintInputOnce('Connect to your TV before opening apps.');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => AppsScreen(remote: _remote),
+      ),
+    );
   }
 
   Future<void> _toggleVoice() async {
@@ -185,6 +238,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
+      _releaseGameplay();
       unawaited(_stopVoice());
       if (_presenterTimerRunning) _togglePresenterTimer();
     }
@@ -201,6 +255,46 @@ class _RemoteScreenState extends State<RemoteScreen>
       _hintInputOnce('Find and pair with a TV before using the remote.');
     } catch (error) {
       _hintInputOnce('Command failed: $error');
+    }
+  }
+
+  Future<void> _gameKeyDown(RemoteKey key) async {
+    if (!_remote.isConnected) {
+      _hintInputOnce('Find and pair with a TV before using the remote.');
+      return;
+    }
+    if (!_heldGameKeys.add(key)) return;
+    HapticFeedback.selectionClick();
+    try {
+      await _remote.send(key, direction: RemoteDirection.startLong);
+    } catch (error) {
+      _heldGameKeys.remove(key);
+      _hintInputOnce('Game control failed: $error');
+    }
+  }
+
+  Future<void> _gameKeyUp(RemoteKey key) async {
+    if (!_heldGameKeys.remove(key)) return;
+    if (!_remote.isConnected) return;
+    try {
+      await _remote.send(key, direction: RemoteDirection.endLong);
+    } catch (_) {
+      // Connection may have closed while the button was held.
+    }
+  }
+
+  void _onJoystickDirection(RemoteKey? next) {
+    if (_joystickDirection == next) return;
+    final previous = _joystickDirection;
+    _joystickDirection = next;
+    if (previous != null) unawaited(_gameKeyUp(previous));
+    if (next != null) unawaited(_gameKeyDown(next));
+  }
+
+  void _releaseGameplay() {
+    _joystickDirection = null;
+    for (final key in _heldGameKeys.toList()) {
+      unawaited(_gameKeyUp(key));
     }
   }
 
@@ -249,7 +343,11 @@ class _RemoteScreenState extends State<RemoteScreen>
   }
 
   Future<void> _connect(TvDevice device) async {
-    setState(() => _selectedDevice = device);
+    setState(() {
+      _selectedDevice = device;
+      _imeActive = false;
+      _lastAutoKeyboardKey = null;
+    });
     try {
       await _remote.connect(device);
       if (mounted) {
@@ -392,10 +490,12 @@ class _RemoteScreenState extends State<RemoteScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _releaseGameplay();
+    _incomingSub?.cancel();
     _voiceTimeout?.cancel();
     _presenterTicker?.cancel();
     unawaited(_voiceSubscription?.cancel());
-    unawaited(_voice.stopCapture().then((_) => _remote.disconnect()));
+    unawaited(_voice.stopCapture().then((_) => _remote.dispose()));
     unawaited(SystemControl.setKeepScreenOn(false));
     _cast.dispose();
     super.dispose();
@@ -425,6 +525,7 @@ class _RemoteScreenState extends State<RemoteScreen>
               tooltip: _cast.hasCastSession
                   ? 'Casting — open cast controls'
                   : 'Cast media to TV',
+              style: _compactActionStyle,
               onPressed: _openCast,
               icon: Icon(
                 _cast.hasCastSession ? Icons.cast_connected : Icons.cast,
@@ -433,29 +534,27 @@ class _RemoteScreenState extends State<RemoteScreen>
             ),
           ),
           IconButton(
-            tooltip: _mode == _RemoteMode.trackpad
-                ? 'Show remote buttons'
-                : 'Open trackpad and air mouse',
-            onPressed: () => _toggleMode(_RemoteMode.trackpad),
-            icon: Icon(
-              _mode == _RemoteMode.trackpad ? Icons.gamepad : Icons.touch_app,
-            ),
-          ),
-          IconButton(
-            tooltip: _mode == _RemoteMode.presenter
-                ? 'Show remote buttons'
-                : 'Open presenter mode',
-            onPressed: () => _toggleMode(_RemoteMode.presenter),
-            icon: Icon(
-              _mode == _RemoteMode.presenter
-                  ? Icons.present_to_all
-                  : Icons.slideshow,
-            ),
+            tooltip: 'Apps on TV',
+            style: _compactActionStyle,
+            onPressed: _openApps,
+            icon: const Icon(Icons.apps),
           ),
           IconButton(
             tooltip: 'Appearance settings',
+            style: _compactActionStyle,
             onPressed: _showAppearance,
             icon: const Icon(Icons.tune),
+          ),
+          IconButton(
+            tooltip: _imeActive
+                ? 'TV text field active — open phone keyboard'
+                : 'Type on TV with phone keyboard',
+            style: _compactActionStyle,
+            onPressed: _openKeyboard,
+            icon: Icon(
+              Icons.keyboard,
+              color: _imeActive ? colorScheme.primary : null,
+            ),
           ),
         ],
       ),
@@ -482,35 +581,130 @@ class _RemoteScreenState extends State<RemoteScreen>
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             Text(
-                              _remote.isConnected ? 'Connected' : 'Not connected',
+                              _remote.isConnected
+                                  ? 'Connected'
+                                  : 'Not connected',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
                         ),
                       ),
                       IconButton.filledTonal(
-                        tooltip: _isScanning ? 'Searching for TVs' : 'Find a TV',
+                        tooltip:
+                            _isScanning ? 'Searching for TVs' : 'Find a TV',
                         onPressed: _isScanning ? null : _findTv,
                         icon: _isScanning
                             ? const SizedBox.square(
                                 dimension: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(Icons.wifi_find),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 10),
+                  _buildModeSelector(colorScheme),
+                  const SizedBox(height: 8),
+                  _buildKeyboardBanner(colorScheme),
+                  const SizedBox(height: 10),
                   Expanded(
                     child: switch (_mode) {
                       _RemoteMode.buttons => _buildButtons(colorScheme),
                       _RemoteMode.trackpad => _buildTrackpad(colorScheme),
                       _RemoteMode.presenter => _buildPresenter(colorScheme),
+                      _RemoteMode.games => _buildGames(colorScheme),
                     },
                   ),
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static final ButtonStyle _compactActionStyle = IconButton.styleFrom(
+    minimumSize: const Size(42, 48),
+    maximumSize: const Size(42, 48),
+    padding: EdgeInsets.zero,
+  );
+
+  Widget _buildModeSelector(ColorScheme colorScheme) {
+    const modes = [
+      (_RemoteMode.buttons, 'Remote', Icons.gamepad_outlined),
+      (_RemoteMode.trackpad, 'Trackpad', Icons.touch_app),
+      (_RemoteMode.presenter, 'Presenter', Icons.slideshow),
+      (_RemoteMode.games, 'Games', Icons.sports_esports),
+    ];
+    return SizedBox(
+      height: 40,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final entry in modes)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  avatar: Icon(entry.$3, size: 17),
+                  label: Text(entry.$2),
+                  selected: _mode == entry.$1,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _setMode(entry.$1),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKeyboardBanner(ColorScheme colorScheme) {
+    final active = _imeActive && _remote.isConnected;
+    return Material(
+      color: active
+          ? colorScheme.primaryContainer
+          : colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _openKeyboard,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Icon(
+                Icons.keyboard,
+                size: 20,
+                color: active
+                    ? colorScheme.onPrimaryContainer
+                    : colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  active
+                      ? 'TV text field active — tap to type with your phone keyboard.'
+                      : 'Use your phone keyboard to type on the TV.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: active
+                            ? colorScheme.onPrimaryContainer
+                            : colorScheme.onSurfaceVariant,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                size: 18,
+                color: active
+                    ? colorScheme.onPrimaryContainer
+                    : colorScheme.onSurfaceVariant,
+              ),
+            ],
           ),
         ),
       ),
@@ -565,9 +759,8 @@ class _RemoteScreenState extends State<RemoteScreen>
                         if (!_voiceStarting) unawaited(_toggleVoice());
                       },
                       color: _voiceListening ? colorScheme.primary : null,
-                      foreground: _voiceListening
-                          ? colorScheme.onPrimary
-                          : null,
+                      foreground:
+                          _voiceListening ? colorScheme.onPrimary : null,
                     ),
                   ],
                 ),
@@ -626,10 +819,9 @@ class _RemoteScreenState extends State<RemoteScreen>
             IconButton(
               tooltip: 'Reset presentation timer',
               onPressed:
-                  _presenterElapsed == Duration.zero &&
-                      !_presenterTimerRunning
-                  ? null
-                  : _resetPresenterTimer,
+                  _presenterElapsed == Duration.zero && !_presenterTimerRunning
+                      ? null
+                      : _resetPresenterTimer,
               icon: const Icon(Icons.restart_alt),
             ),
           ],
@@ -740,6 +932,286 @@ class _RemoteScreenState extends State<RemoteScreen>
       ],
     );
   }
+
+  Widget _buildGames(ColorScheme colorScheme) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton.filledTonal(
+              tooltip: 'Back',
+              onPressed: () => _send(RemoteKey.back),
+              icon: const Icon(Icons.arrow_back),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Home',
+              onPressed: () => _send(RemoteKey.home),
+              icon: const Icon(Icons.home_outlined),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Play or pause',
+              onPressed: () => _send(RemoteKey.playPause),
+              icon: const Icon(Icons.play_arrow),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final side = math.min(
+                constraints.maxWidth * 0.46,
+                constraints.maxHeight - 28,
+              );
+              final joystickSize = side.clamp(72.0, 230.0);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GameJoystick(
+                            size: joystickSize,
+                            onDirectionChanged: _onJoystickDirection,
+                          ),
+                          const SizedBox(height: 6),
+                          Text('Joystick', style: theme.textTheme.labelMedium),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: constraints.maxWidth < 350 ? 4 : 12),
+                  Expanded(
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: _buildGameButtons(colorScheme),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Hold face buttons for continuous actions · Joystick maps to D-pad and diagonals',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGameButtons(ColorScheme colorScheme) {
+    Widget hold(
+      String label,
+      RemoteKey key, {
+      double width = 52,
+      double height = 52,
+      Color? color,
+    }) {
+      return _GameButton(
+        label: label,
+        width: width,
+        height: height,
+        color: color,
+        onDown: () => unawaited(_gameKeyDown(key)),
+        onUp: () => unawaited(_gameKeyUp(key)),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            hold('L1', RemoteKey.buttonL1),
+            const SizedBox(width: 16),
+            hold('R1', RemoteKey.buttonR1),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            hold('L2', RemoteKey.buttonL2),
+            const SizedBox(width: 16),
+            hold('R2', RemoteKey.buttonR2),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: 172,
+          height: 136,
+          child: Stack(
+            children: [
+              Positioned(
+                left: 60,
+                top: 0,
+                child: hold(
+                  'Y',
+                  RemoteKey.buttonY,
+                  color: const Color(0xFFFFB300),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 42,
+                child: hold(
+                  'X',
+                  RemoteKey.buttonX,
+                  color: const Color(0xFF42A5F5),
+                ),
+              ),
+              Positioned(
+                right: 0,
+                top: 42,
+                child: hold(
+                  'B',
+                  RemoteKey.buttonB,
+                  color: const Color(0xFFEF5350),
+                ),
+              ),
+              Positioned(
+                left: 60,
+                bottom: 0,
+                child: hold(
+                  'A',
+                  RemoteKey.buttonA,
+                  color: const Color(0xFF66BB6A),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            hold(
+              'SELECT',
+              RemoteKey.buttonSelect,
+              width: 72,
+              height: 38,
+            ),
+            const SizedBox(width: 12),
+            hold('START', RemoteKey.buttonStart, width: 72, height: 38),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _GameButton extends StatefulWidget {
+  const _GameButton({
+    required this.label,
+    required this.onDown,
+    required this.onUp,
+    this.width = 52,
+    this.height = 52,
+    this.color,
+  });
+
+  final String label;
+  final VoidCallback onDown;
+  final VoidCallback onUp;
+  final double width;
+  final double height;
+  final Color? color;
+
+  @override
+  State<_GameButton> createState() => _GameButtonState();
+}
+
+class _GameButtonState extends State<_GameButton> {
+  bool _pressed = false;
+
+  void _down() {
+    if (_pressed) return;
+    setState(() => _pressed = true);
+    widget.onDown();
+  }
+
+  void _up() {
+    if (!_pressed) return;
+    setState(() => _pressed = false);
+    widget.onUp();
+  }
+
+  @override
+  void dispose() {
+    if (_pressed) widget.onUp();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = widget.color ?? scheme.primary;
+    return Semantics(
+      button: true,
+      label: 'Game button ${widget.label}',
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => _down(),
+        onPointerUp: (_) => _up(),
+        onPointerCancel: (_) => _up(),
+        child: Container(
+          width: widget.width,
+          height: widget.height,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _pressed
+                ? accent.withValues(alpha: widget.color == null ? 0.45 : 0.5)
+                : (widget.color == null
+                    ? scheme.surfaceContainerHighest
+                    : accent.withValues(alpha: 0.2)),
+            borderRadius: BorderRadius.circular(widget.height / 2),
+            border: Border.all(
+              color: widget.color == null
+                  ? scheme.outlineVariant
+                  : accent.withValues(alpha: 0.85),
+              width: 1.5,
+            ),
+            boxShadow: _pressed
+                ? const []
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                widget.label,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: widget.color == null
+                          ? scheme.onSurface
+                          : scheme.onSurface,
+                    ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _DirectionPad extends StatelessWidget {
@@ -751,13 +1223,29 @@ class _DirectionPad extends StatelessWidget {
   Widget build(BuildContext context) {
     final buttons = <Widget>[
       const SizedBox.shrink(),
-      _PadButton(label: 'Up', icon: Icons.keyboard_arrow_up, onPressed: () => onPress(RemoteKey.dpadUp)),
+      _PadButton(
+          label: 'Up',
+          icon: Icons.keyboard_arrow_up,
+          onPressed: () => onPress(RemoteKey.dpadUp)),
       const SizedBox.shrink(),
-      _PadButton(label: 'Left', icon: Icons.keyboard_arrow_left, onPressed: () => onPress(RemoteKey.dpadLeft)),
-      _PadButton(label: 'Select', icon: Icons.circle, onPressed: () => onPress(RemoteKey.dpadCenter), filled: true),
-      _PadButton(label: 'Right', icon: Icons.keyboard_arrow_right, onPressed: () => onPress(RemoteKey.dpadRight)),
+      _PadButton(
+          label: 'Left',
+          icon: Icons.keyboard_arrow_left,
+          onPressed: () => onPress(RemoteKey.dpadLeft)),
+      _PadButton(
+          label: 'Select',
+          icon: Icons.circle,
+          onPressed: () => onPress(RemoteKey.dpadCenter),
+          filled: true),
+      _PadButton(
+          label: 'Right',
+          icon: Icons.keyboard_arrow_right,
+          onPressed: () => onPress(RemoteKey.dpadRight)),
       const SizedBox.shrink(),
-      _PadButton(label: 'Down', icon: Icons.keyboard_arrow_down, onPressed: () => onPress(RemoteKey.dpadDown)),
+      _PadButton(
+          label: 'Down',
+          icon: Icons.keyboard_arrow_down,
+          onPressed: () => onPress(RemoteKey.dpadDown)),
       const SizedBox.shrink(),
     ];
 
@@ -798,8 +1286,11 @@ class _PadButton extends StatelessWidget {
         tooltip: label,
         onPressed: onPressed,
         style: IconButton.styleFrom(
-          backgroundColor: filled ? colorScheme.primary : colorScheme.surfaceContainerHighest,
-          foregroundColor: filled ? colorScheme.onPrimary : colorScheme.onSurface,
+          backgroundColor: filled
+              ? colorScheme.primary
+              : colorScheme.surfaceContainerHighest,
+          foregroundColor:
+              filled ? colorScheme.onPrimary : colorScheme.onSurface,
           shape: const CircleBorder(),
         ),
         icon: Icon(icon, size: filled ? 18 : 34),

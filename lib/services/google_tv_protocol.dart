@@ -13,11 +13,33 @@ enum RemoteKey {
   volumeUp(24),
   volumeDown(25),
   power(26),
+  enter(66),
+  delete(67),
   search(84),
   playPause(85),
   mute(91),
   pageUp(92),
-  pageDown(93);
+  pageDown(93),
+  buttonA(96),
+  buttonB(97),
+  buttonC(98),
+  buttonX(99),
+  buttonY(100),
+  buttonZ(101),
+  buttonL1(102),
+  buttonR1(103),
+  buttonL2(104),
+  buttonR2(105),
+  buttonThumbL(106),
+  buttonThumbR(107),
+  buttonStart(108),
+  buttonSelect(109),
+  buttonMode(110),
+  dpadUpLeft(268),
+  dpadDownLeft(269),
+  dpadUpRight(270),
+  dpadDownRight(271),
+  allApps(284);
 
   const RemoteKey(this.code);
 
@@ -41,12 +63,26 @@ class IncomingTvMessage {
     this.setActive = false,
     this.pingRequest,
     this.voiceSessionId,
+    this.imeActive = false,
+    this.imeShowRequest = false,
+    this.imeLabel,
+    this.imeValue,
+    this.imeCounter,
+    this.imeFieldCounter,
+    this.currentAppPackage,
   });
 
   final int? supportedFeatures;
   final bool setActive;
   final int? pingRequest;
   final int? voiceSessionId;
+  final bool imeActive;
+  final bool imeShowRequest;
+  final String? imeLabel;
+  final String? imeValue;
+  final int? imeCounter;
+  final int? imeFieldCounter;
+  final String? currentAppPackage;
 }
 
 class GoogleTvProtocol {
@@ -61,6 +97,7 @@ class GoogleTvProtocol {
 
   static const int activeFeatures = featurePing |
       featureKey |
+      featureIme |
       featurePower |
       featureVolume |
       featureAppLink |
@@ -106,14 +143,12 @@ class GoogleTvProtocol {
 
   static Uint8List encodePingResponse(int val1) {
     final ping = CodedBufferWriter()..writeField(1, PbFieldType.O3, val1);
-    return (CodedBufferWriter()
-          ..writeField(9, PbFieldType.OY, ping.toBuffer()))
+    return (CodedBufferWriter()..writeField(9, PbFieldType.OY, ping.toBuffer()))
         .toBuffer();
   }
 
   static Uint8List encodeVoiceBegin(int sessionId) {
-    final begin = CodedBufferWriter()
-      ..writeField(1, PbFieldType.O3, sessionId);
+    final begin = CodedBufferWriter()..writeField(1, PbFieldType.O3, sessionId);
     return (CodedBufferWriter()
           ..writeField(30, PbFieldType.OY, begin.toBuffer()))
         .toBuffer();
@@ -130,8 +165,38 @@ class GoogleTvProtocol {
 
   static Uint8List encodeVoiceEnd(int sessionId) {
     final end = CodedBufferWriter()..writeField(1, PbFieldType.O3, sessionId);
+    return (CodedBufferWriter()..writeField(32, PbFieldType.OY, end.toBuffer()))
+        .toBuffer();
+  }
+
+  /// Inserts [text] into the focused TV text field via the IME batch edit API.
+  static Uint8List encodeText(
+    String text, {
+    required int imeCounter,
+    required int fieldCounter,
+  }) {
+    final imeObject = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, text.length)
+      ..writeField(2, PbFieldType.O3, text.length)
+      ..writeField(3, PbFieldType.OS, text);
+    final editInfo = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, 1)
+      ..writeField(2, PbFieldType.OY, imeObject.toBuffer());
+    final batchEdit = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, imeCounter)
+      ..writeField(2, PbFieldType.O3, fieldCounter)
+      ..writeField(3, PbFieldType.OY, editInfo.toBuffer());
     return (CodedBufferWriter()
-          ..writeField(32, PbFieldType.OY, end.toBuffer()))
+          ..writeField(21, PbFieldType.OY, batchEdit.toBuffer()))
+        .toBuffer();
+  }
+
+  /// Launches an app by package name or deep link through Remote v2.
+  static Uint8List encodeLaunchApp(String appLinkOrPackage) {
+    final request = CodedBufferWriter()
+      ..writeField(1, PbFieldType.OS, appLinkOrPackage);
+    return (CodedBufferWriter()
+          ..writeField(90, PbFieldType.OY, request.toBuffer()))
         .toBuffer();
   }
 
@@ -141,6 +206,13 @@ class GoogleTvProtocol {
     var setActive = false;
     int? pingRequest;
     int? voiceSessionId;
+    var imeActive = false;
+    var imeShowRequest = false;
+    String? imeLabel;
+    String? imeValue;
+    int? imeCounter;
+    int? imeFieldCounter;
+    String? currentAppPackage;
 
     final reader = CodedBufferReader(message);
     while (!reader.isAtEnd()) {
@@ -158,6 +230,35 @@ class GoogleTvProtocol {
           setActive = true;
         case 8:
           pingRequest = _readInt32Field(nested, 1) ?? 0;
+        case 20:
+          imeActive = true;
+          final appInfo = _readBytesField(nested, 1);
+          if (appInfo != null) {
+            imeCounter = _readInt32Field(appInfo, 1) ?? imeCounter;
+            currentAppPackage =
+                _readStringField(appInfo, 12) ?? currentAppPackage;
+          }
+          final status = _readBytesField(nested, 2);
+          if (status != null) {
+            final parsed = _parseTextFieldStatus(status);
+            imeFieldCounter = parsed.counter ?? imeFieldCounter;
+            imeLabel = parsed.label ?? imeLabel;
+            imeValue = parsed.value ?? imeValue;
+          }
+        case 21:
+          imeCounter = _readInt32Field(nested, 1) ?? imeCounter;
+          imeFieldCounter = _readInt32Field(nested, 2) ?? imeFieldCounter;
+        case 22:
+          imeActive = true;
+          imeShowRequest = true;
+          final status =
+              _readBytesField(nested, 2) ?? _readBytesField(nested, 1);
+          if (status != null) {
+            final parsed = _parseTextFieldStatus(status);
+            imeFieldCounter = parsed.counter ?? imeFieldCounter;
+            imeLabel = parsed.label ?? imeLabel;
+            imeValue = parsed.value ?? imeValue;
+          }
         case 30:
           voiceSessionId = _readInt32Field(nested, 1);
       }
@@ -168,6 +269,23 @@ class GoogleTvProtocol {
       setActive: setActive,
       pingRequest: pingRequest,
       voiceSessionId: voiceSessionId,
+      imeActive: imeActive,
+      imeShowRequest: imeShowRequest,
+      imeLabel: imeLabel,
+      imeValue: imeValue,
+      imeCounter: imeCounter,
+      imeFieldCounter: imeFieldCounter,
+      currentAppPackage: currentAppPackage,
+    );
+  }
+
+  static ({int? counter, String? value, String? label}) _parseTextFieldStatus(
+    Uint8List status,
+  ) {
+    return (
+      counter: _readInt32Field(status, 1),
+      value: _readStringField(status, 2),
+      label: _readStringField(status, 6),
     );
   }
 
@@ -178,6 +296,32 @@ class GoogleTvProtocol {
       if (getTagFieldNumber(tag) == wantedField &&
           getTagWireType(tag) == WIRETYPE_VARINT) {
         return reader.readInt32();
+      }
+      if (!reader.skipField(tag)) break;
+    }
+    return null;
+  }
+
+  static String? _readStringField(Uint8List message, int wantedField) {
+    final reader = CodedBufferReader(message);
+    while (!reader.isAtEnd()) {
+      final tag = reader.readTag();
+      if (getTagFieldNumber(tag) == wantedField &&
+          getTagWireType(tag) == WIRETYPE_LENGTH_DELIMITED) {
+        return reader.readString();
+      }
+      if (!reader.skipField(tag)) break;
+    }
+    return null;
+  }
+
+  static Uint8List? _readBytesField(Uint8List message, int wantedField) {
+    final reader = CodedBufferReader(message);
+    while (!reader.isAtEnd()) {
+      final tag = reader.readTag();
+      if (getTagFieldNumber(tag) == wantedField &&
+          getTagWireType(tag) == WIRETYPE_LENGTH_DELIMITED) {
+        return reader.readBytes();
       }
       if (!reader.skipField(tag)) break;
     }
