@@ -1,0 +1,559 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../models/tv_device.dart';
+import '../services/cast_client.dart';
+import '../services/cast_controller.dart';
+import '../services/cast_discovery.dart';
+import '../services/cast_media_picker.dart';
+
+class _CastTarget {
+  const _CastTarget({
+    required this.name,
+    required this.host,
+    required this.port,
+    this.isConnected = false,
+  });
+
+  final String name;
+  final String host;
+  final int port;
+  final bool isConnected;
+
+  String get key => '$host:$port';
+}
+
+class CastScreen extends StatefulWidget {
+  const CastScreen({
+    required this.controller,
+    this.connectedDevice,
+    super.key,
+  });
+
+  final CastController controller;
+  final TvDevice? connectedDevice;
+
+  @override
+  State<CastScreen> createState() => _CastScreenState();
+}
+
+class _CastScreenState extends State<CastScreen> {
+  final _discovery = CastDiscovery();
+  final _picker = CastMediaPicker();
+  final _urlController = TextEditingController();
+  final _targets = <_CastTarget>[];
+  String? _selectedKey;
+  bool _discovering = false;
+  bool _picking = false;
+  double? _dragSeconds;
+  double? _dragVolume;
+
+  @override
+  void initState() {
+    super.initState();
+    final device = widget.connectedDevice;
+    if (device != null) {
+      final target = _CastTarget(
+        name: '${device.name} · connected TV',
+        host: device.host,
+        port: CastClient.defaultPort,
+        isConnected: true,
+      );
+      _targets.add(target);
+      _selectedKey = target.key;
+    }
+    unawaited(_discover());
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  _CastTarget? get _selectedTarget {
+    if (_targets.isEmpty) return null;
+    for (final target in _targets) {
+      if (target.key == _selectedKey) return target;
+    }
+    return _targets.first;
+  }
+
+  Future<void> _discover() async {
+    if (_discovering) return;
+    setState(() => _discovering = true);
+    try {
+      final found = await _discovery.discover(
+        scanDuration: const Duration(seconds: 3),
+      );
+      if (!mounted) return;
+      setState(() {
+        for (final device in found) {
+          final index = _targets.indexWhere((target) => target.host == device.host);
+          final port = device.port == 0 ? CastClient.defaultPort : device.port;
+          if (index >= 0) {
+            final current = _targets[index];
+            _targets[index] = _CastTarget(
+              name: current.isConnected
+                  ? '${device.name} · connected TV'
+                  : device.name,
+              host: current.host,
+              port: current.isConnected ? current.port : port,
+              isConnected: current.isConnected,
+            );
+          } else {
+            final target = _CastTarget(
+              name: device.name,
+              host: device.host,
+              port: port,
+            );
+            if (!_targets.any((existing) => existing.key == target.key)) {
+              _targets.add(target);
+            }
+          }
+        }
+        _selectedKey ??= _targets.isEmpty ? null : _targets.first.key;
+      });
+    } catch (error) {
+      _showMessage('Cast discovery failed: $error');
+    } finally {
+      if (mounted) setState(() => _discovering = false);
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _castUrl() async {
+    final target = _selectedTarget;
+    if (target == null) {
+      _showMessage('Select a Cast TV first.');
+      return;
+    }
+    final url = _urlController.text.trim();
+    if (url.isEmpty) {
+      _showMessage('Enter a direct media URL.');
+      return;
+    }
+    try {
+      await widget.controller.castUrl(
+        host: target.host,
+        port: target.port,
+        url: url,
+      );
+      if (mounted) {
+        setState(() {
+          _dragSeconds = null;
+          _dragVolume = null;
+        });
+        _showMessage('Casting to ${target.name}.');
+      }
+    } catch (error) {
+      _showMessage('Could not cast: $error');
+    }
+  }
+
+  Future<void> _pickAndCast() async {
+    if (_picking) return;
+    final target = _selectedTarget;
+    if (target == null) {
+      _showMessage('Select a Cast TV first.');
+      return;
+    }
+    setState(() => _picking = true);
+    try {
+      final picked = await _picker.pickMedia();
+      if (picked == null) return;
+      await widget.controller.castLocalFile(
+        host: target.host,
+        port: target.port,
+        file: File(picked.path),
+        name: picked.name,
+        mimeType: picked.mimeType,
+      );
+      if (mounted) {
+        setState(() {
+          _dragSeconds = null;
+          _dragVolume = null;
+        });
+        _showMessage('Casting ${picked.name} to ${target.name}.');
+      }
+    } catch (error) {
+      _showMessage('Could not cast file: $error');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _togglePlayback() async {
+    try {
+      await widget.controller.togglePlayback();
+    } catch (error) {
+      _showMessage('Playback control failed: $error');
+    }
+  }
+
+  Future<void> _seek(double seconds) async {
+    try {
+      await widget.controller.seek(
+        Duration(milliseconds: (seconds * 1000).round()),
+      );
+    } catch (error) {
+      _showMessage('Seek failed: $error');
+    }
+  }
+
+  Future<void> _stopCasting() async {
+    try {
+      await widget.controller.stopCasting();
+      if (mounted) {
+        setState(() {
+          _dragSeconds = null;
+          _dragVolume = null;
+        });
+        _showMessage('Cast stopped.');
+      }
+    } catch (error) {
+      _showMessage('Could not stop cast: $error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cast to TV')),
+      body: SafeArea(
+        child: AnimatedBuilder(
+          animation: widget.controller,
+          builder: (context, _) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTargetsCard(context),
+                    const SizedBox(height: 12),
+                    _buildSourceCard(context),
+                    const SizedBox(height: 12),
+                    if (widget.controller.status.connected ||
+                        widget.controller.status.hasMedia ||
+                        widget.controller.busy ||
+                        widget.controller.isServingLocalFile)
+                      _buildNowPlayingCard(context),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTargetsCard(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.cast_connected, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Choose a Cast TV',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _discovering ? null : _discover,
+                  icon: _discovering
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
+                  label: Text(_discovering ? 'Scanning' : 'Scan'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_targets.isEmpty)
+              Text(
+                _discovering
+                    ? 'Looking for Chromecast built-in TVs on this network…'
+                    : 'No Cast TVs found yet. Connect your TV in the remote or tap Scan.',
+                style: theme.textTheme.bodyMedium,
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final target in _targets)
+                    ChoiceChip(
+                      avatar: Icon(
+                        target.isConnected ? Icons.link : Icons.tv,
+                        size: 18,
+                      ),
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 240),
+                        child: Text(
+                          target.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      selected: target.key == _selectedKey,
+                      onSelected: (_) {
+                        setState(() => _selectedKey = target.key);
+                      },
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSourceCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final busy = widget.controller.busy || _picking;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Cast media', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _urlController,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.go,
+              autocorrect: false,
+              onSubmitted: (_) {
+                if (!busy) unawaited(_castUrl());
+              },
+              decoration: const InputDecoration(
+                labelText: 'Direct media URL',
+                hintText: 'https://example.com/video.mp4',
+                prefixIcon: Icon(Icons.link),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: busy ? null : () => unawaited(_castUrl()),
+              icon: const Icon(Icons.cast),
+              label: Text(widget.controller.busy ? 'Starting cast…' : 'Cast URL'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: busy ? null : () => unawaited(_pickAndCast()),
+              icon: const Icon(Icons.folder_open),
+              label: Text(
+                _picking ? 'Reading selected media…' : 'Choose media from phone',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Cast videos, audio, images and HLS links supported by the TV, or pick any media file from this phone.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNowPlayingCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final controller = widget.controller;
+    final status = controller.status;
+    final busy = controller.busy;
+    final error = controller.lastError;
+
+    final title = status.title?.isNotEmpty == true
+        ? status.title!
+        : controller.isServingLocalFile
+        ? (controller.localMediaName ?? 'Local media')
+        : busy
+        ? 'Starting cast…'
+        : 'Connected to Cast';
+    final stateLabel = busy
+        ? 'Please wait…'
+        : switch (status.playbackState) {
+            CastPlaybackState.playing => 'Playing',
+            CastPlaybackState.paused => 'Paused',
+            CastPlaybackState.buffering => 'Buffering…',
+            CastPlaybackState.idle =>
+              status.hasMedia ? 'Idle' : 'Ready for media',
+            CastPlaybackState.unknown => 'Connecting…',
+          };
+
+    final durationSeconds = status.duration.inMilliseconds / 1000;
+    final currentSeconds = _dragSeconds ??
+        (status.currentTime.inMilliseconds / 1000).clamp(
+          0.0,
+          durationSeconds > 0 ? durationSeconds : 0.0,
+        );
+    final volume = _dragVolume ?? status.volume;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            if (busy) const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  controller.isServingLocalFile
+                      ? Icons.phone_android
+                      : Icons.cast_connected,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      Text(stateLabel, style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (controller.isServingLocalFile)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Streaming from this phone over your Wi-Fi.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            if (durationSeconds > 0 && status.hasMedia) ...[
+              const SizedBox(height: 10),
+              Slider(
+                value: currentSeconds.clamp(0.0, durationSeconds),
+                max: math.max(1, durationSeconds),
+                onChanged: busy
+                    ? null
+                    : (value) => setState(() => _dragSeconds = value),
+                onChangeEnd: busy
+                    ? null
+                    : (value) {
+                        setState(() => _dragSeconds = null);
+                        unawaited(_seek(value));
+                      },
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    _formatDuration(currentSeconds),
+                    style: theme.textTheme.labelSmall,
+                  ),
+                  Text(
+                    _formatDuration(durationSeconds),
+                    style: theme.textTheme.labelSmall,
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton.filledTonal(
+                  tooltip: status.playbackState == CastPlaybackState.playing
+                      ? 'Pause'
+                      : 'Play',
+                  onPressed: busy || !status.hasMedia
+                      ? null
+                      : () => unawaited(_togglePlayback()),
+                  icon: Icon(
+                    status.playbackState == CastPlaybackState.playing
+                        ? Icons.pause
+                        : Icons.play_arrow,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.tonalIcon(
+                  onPressed: busy ? null : () => unawaited(_stopCasting()),
+                  icon: const Icon(Icons.stop),
+                  label: const Text('Stop cast'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.volume_down, color: theme.colorScheme.onSurfaceVariant),
+                Expanded(
+                  child: Slider(
+                    value: volume.clamp(0.0, 1.0),
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() => _dragVolume = value),
+                    onChangeEnd: busy
+                        ? null
+                        : (value) {
+                            setState(() => _dragVolume = null);
+                            unawaited(controller.setVolume(value));
+                          },
+                  ),
+                ),
+                Icon(Icons.volume_up, color: theme.colorScheme.onSurfaceVariant),
+              ],
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  error,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatDuration(double seconds) {
+    final total = seconds.isFinite ? seconds.round().clamp(0, 359999) : 0;
+    final hours = total ~/ 3600;
+    final minutes = (total % 3600) ~/ 60;
+    final secs = total % 60;
+    if (hours > 0) {
+      return '$hours:${minutes.toString().padLeft(2, '0')}:'
+          '${secs.toString().padLeft(2, '0')}';
+    }
+    return '$minutes:${secs.toString().padLeft(2, '0')}';
+  }
+}

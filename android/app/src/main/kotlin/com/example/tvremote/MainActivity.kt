@@ -1,8 +1,11 @@
 package com.example.tvremote
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.OpenableColumns
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -15,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -27,7 +31,9 @@ class MainActivity : FlutterActivity() {
     private val audioMethodsName = "tvremote/audio"
     private val voiceEventsName = "tvremote/voice"
     private val systemMethodsName = "tvremote/system"
+    private val castMethodsName = "tvremote/cast"
     private val micRequestCode = 4731
+    private val pickMediaRequestCode = 4732
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -38,6 +44,7 @@ class MainActivity : FlutterActivity() {
     private var captureThread: Thread? = null
     @Volatile private var capturing = false
     private var pendingMicResult: MethodChannel.Result? = null
+    private var pendingPickResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -139,6 +146,111 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(messenger, castMethodsName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickMedia" -> pickMedia(result)
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun pickMedia(result: MethodChannel.Result) {
+        if (pendingPickResult != null) {
+            result.error("BUSY", "A media picker is already open.", null)
+            return
+        }
+        pendingPickResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, pickMediaRequestCode)
+        } catch (error: Exception) {
+            pendingPickResult = null
+            result.error(
+                "PICK_FAILED",
+                error.message ?: "Could not open the file picker.",
+                null,
+            )
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickMediaRequestCode) return
+        val result = pendingPickResult ?: return
+        pendingPickResult = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        try {
+            val resolver = contentResolver
+            var displayName = "media"
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) {
+                        cursor.getString(index)?.let { displayName = it }
+                    }
+                }
+            }
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            val safeName = displayName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "media" }
+            val directory = File(cacheDir, "cast_media").apply { mkdirs() }
+            directory.listFiles()?.forEach { it.delete() }
+            val file = File(directory, "${System.currentTimeMillis()}_$safeName")
+            Thread {
+                try {
+                    val input = resolver.openInputStream(uri)
+                        ?: error("Unable to open the selected media.")
+                    input.use { source ->
+                        file.outputStream().use { target -> source.copyTo(target) }
+                    }
+                    runOnUiThread {
+                        result.success(
+                            mapOf(
+                                "path" to file.absolutePath,
+                                "name" to displayName,
+                                "mime" to mime,
+                            )
+                        )
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        result.error(
+                            "PICK_FAILED",
+                            error.message ?: "Could not read the selected media.",
+                            null,
+                        )
+                    }
+                }
+            }.start()
+        } catch (error: Exception) {
+            result.error(
+                "PICK_FAILED",
+                error.message ?: "Could not read the selected media.",
+                null,
+            )
+        }
     }
 
     private fun hasMicPermission(): Boolean =
@@ -294,6 +406,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        pendingPickResult?.success(null)
+        pendingPickResult = null
         stopCapture()
         stopGyroscope()
         multicastLock?.let { if (it.isHeld) it.release() }

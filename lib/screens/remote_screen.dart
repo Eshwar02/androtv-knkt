@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
+import 'cast_screen.dart';
 import '../input/input_pad.dart';
 import '../input/presenter_pad.dart';
 import '../input/sensor_input.dart';
 import '../models/tv_device.dart';
+import '../services/cast_controller.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
 import '../services/google_tv_identity.dart';
@@ -32,6 +34,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   final _remote = GoogleTvRemoteClient();
   final _sensor = SensorInput();
   final _voice = VoiceInput();
+  final _cast = CastController();
   late final Stream<GyroSample> _gyroStream = _sensor.gyroscope();
   TvDevice? _selectedDevice;
   bool _isScanning = false;
@@ -394,7 +397,19 @@ class _RemoteScreenState extends State<RemoteScreen>
     unawaited(_voiceSubscription?.cancel());
     unawaited(_voice.stopCapture().then((_) => _remote.disconnect()));
     unawaited(SystemControl.setKeepScreenOn(false));
+    _cast.dispose();
     super.dispose();
+  }
+
+  void _openCast() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => CastScreen(
+          controller: _cast,
+          connectedDevice: _remote.isConnected ? _selectedDevice : null,
+        ),
+      ),
+    );
   }
 
   @override
@@ -404,6 +419,19 @@ class _RemoteScreenState extends State<RemoteScreen>
       appBar: AppBar(
         title: const Text('TV Remote'),
         actions: [
+          AnimatedBuilder(
+            animation: _cast,
+            builder: (context, _) => IconButton(
+              tooltip: _cast.hasCastSession
+                  ? 'Casting — open cast controls'
+                  : 'Cast media to TV',
+              onPressed: _openCast,
+              icon: Icon(
+                _cast.hasCastSession ? Icons.cast_connected : Icons.cast,
+                color: _cast.hasCastSession ? colorScheme.primary : null,
+              ),
+            ),
+          ),
           IconButton(
             tooltip: _mode == _RemoteMode.trackpad
                 ? 'Show remote buttons'
