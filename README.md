@@ -22,4 +22,16 @@ flutter run
 - Android multicast lock bridge for reliable mDNS discovery.
 - TalkBack-friendly labels, system/light/dark appearance, and a high-contrast option.
 
-The Google TV pairing handshake and certificate generation are not implemented yet. A discovered TV cannot accept commands until pairing material has been securely provisioned. The current controls implement common navigation, power, volume, mute, and play/pause keys; other TV brands will need their own protocol adapters.
+Google TV pairing uses the Android TV Remote v2 Polo handshake, generated RSA client identity, and a six-character hexadecimal TV code. Paired certificates are stored with `flutter_secure_storage`.
+
+The app has no images, bundled fonts, analytics, or background services. Only control, discovery, pairing, and system-theme code are included, keeping the Android package suitable for lower-end devices.
+
+## Validation
+
+```sh
+flutter analyze
+flutter test
+flutter build apk --debug
+```
+
+The current controls implement common navigation, power, volume, mute, and play/pause keys. Other TV brands require their own protocol adapter.
