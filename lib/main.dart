@@ -1,8 +1,6 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'app_settings.dart';
-import 'screens/remote_screen.dart';
+import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -73,49 +71,6 @@ class TvRemoteApp extends StatelessWidget {
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-      ),
-    );
-  }
-}
-
-class SplashScreen extends StatefulWidget {
-  const SplashScreen({required this.settings, super.key});
-
-  final AppSettings settings;
-
-  @override
-  State<SplashScreen> createState() => _SplashScreenState();
-}
-
-class _SplashScreenState extends State<SplashScreen> {
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_showRemote());
-  }
-
-  Future<void> _showRemote() async {
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => RemoteScreen(settings: widget.settings),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: Semantics(
-          label: 'TV Remote',
-          child: Icon(
-            Icons.control_camera_rounded,
-            size: 72,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
       ),
     );
   }

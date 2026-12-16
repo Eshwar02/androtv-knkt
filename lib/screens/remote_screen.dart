@@ -485,77 +485,86 @@ class _RemoteScreenState extends State<RemoteScreen>
   }
 
   Widget _buildButtons(ColorScheme colorScheme) {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _RoundControl(
-              label: 'Power',
-              icon: Icons.power_settings_new,
-              onPressed: () => _send(RemoteKey.power),
-              color: colorScheme.errorContainer,
-              foreground: colorScheme.onErrorContainer,
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: IntrinsicHeight(
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _RoundControl(
+                      label: 'Power',
+                      icon: Icons.power_settings_new,
+                      onPressed: () => _send(RemoteKey.power),
+                      color: colorScheme.errorContainer,
+                      foreground: colorScheme.onErrorContainer,
+                    ),
+                    _RoundControl(
+                      label: 'Mute',
+                      icon: Icons.volume_off_outlined,
+                      onPressed: () => _send(RemoteKey.mute),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                _DirectionPad(onPress: _send),
+                const Spacer(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _RoundControl(
+                      label: 'Back',
+                      icon: Icons.arrow_back,
+                      onPressed: () => _send(RemoteKey.back),
+                    ),
+                    _RoundControl(
+                      label: 'Home',
+                      icon: Icons.home_outlined,
+                      onPressed: () => _send(RemoteKey.home),
+                    ),
+                    _RoundControl(
+                      label: _voiceListening ? 'Listening' : 'Assistant',
+                      icon: _voiceListening ? Icons.mic : Icons.mic_none,
+                      onPressed: () {
+                        if (!_voiceStarting) unawaited(_toggleVoice());
+                      },
+                      color: _voiceListening ? colorScheme.primary : null,
+                      foreground: _voiceListening
+                          ? colorScheme.onPrimary
+                          : null,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _RoundControl(
+                      label: 'Volume down',
+                      icon: Icons.remove,
+                      onPressed: () => _send(RemoteKey.volumeDown),
+                    ),
+                    _RoundControl(
+                      label: 'Play or pause',
+                      icon: Icons.play_arrow,
+                      onPressed: () => _send(RemoteKey.playPause),
+                    ),
+                    _RoundControl(
+                      label: 'Volume up',
+                      icon: Icons.add,
+                      onPressed: () => _send(RemoteKey.volumeUp),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+              ],
             ),
-            _RoundControl(
-              label: 'Mute',
-              icon: Icons.volume_off_outlined,
-              onPressed: () => _send(RemoteKey.mute),
-            ),
-          ],
+          ),
         ),
-        const Spacer(),
-        _DirectionPad(onPress: _send),
-        const Spacer(),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _RoundControl(
-              label: 'Back',
-              icon: Icons.arrow_back,
-              onPressed: () => _send(RemoteKey.back),
-            ),
-            const SizedBox(width: 18),
-            _RoundControl(
-              label: 'Home',
-              icon: Icons.home_outlined,
-              onPressed: () => _send(RemoteKey.home),
-            ),
-            const SizedBox(width: 18),
-            _RoundControl(
-              label: _voiceListening ? 'Listening' : 'Assistant',
-              icon: _voiceListening ? Icons.mic : Icons.mic_none,
-              onPressed: () {
-                if (!_voiceStarting) unawaited(_toggleVoice());
-              },
-              color: _voiceListening ? colorScheme.primary : null,
-              foreground: _voiceListening ? colorScheme.onPrimary : null,
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _RoundControl(
-              label: 'Volume down',
-              icon: Icons.remove,
-              onPressed: () => _send(RemoteKey.volumeDown),
-            ),
-            _RoundControl(
-              label: 'Play or pause',
-              icon: Icons.play_arrow,
-              onPressed: () => _send(RemoteKey.playPause),
-            ),
-            _RoundControl(
-              label: 'Volume up',
-              icon: Icons.add,
-              onPressed: () => _send(RemoteKey.volumeUp),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-      ],
+      ),
     );
   }
 
@@ -633,20 +642,18 @@ class _RemoteScreenState extends State<RemoteScreen>
         ),
         const SizedBox(height: 12),
         Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             _RoundControl(
               label: 'Back',
               icon: Icons.arrow_back,
               onPressed: () => _send(RemoteKey.back),
             ),
-            const SizedBox(width: 18),
             _RoundControl(
               label: 'Play or pause',
               icon: Icons.play_arrow,
               onPressed: () => _send(RemoteKey.playPause),
             ),
-            const SizedBox(width: 18),
             _RoundControl(
               label: 'Home',
               icon: Icons.home_outlined,
@@ -799,7 +806,16 @@ class _RoundControl extends StatelessWidget {
           icon: Icon(icon),
         ),
         const SizedBox(height: 4),
-        Text(label, style: Theme.of(context).textTheme.labelSmall),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 88),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ),
       ],
     );
   }
