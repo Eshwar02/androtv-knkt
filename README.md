@@ -21,5 +21,6 @@ flutter run
 - TLS client transport and certificate storage using `flutter_secure_storage`.
 - Android multicast lock bridge for reliable mDNS discovery.
 - TalkBack-friendly labels, system/light/dark appearance, and a high-contrast option.
+- Trackpad mode maps swipes and taps to D-pad/Select keys and two-finger scrolls to page keys; an optional gyroscope air-mouse is shown only on phones that report a gyroscope.
 
 The Google TV pairing handshake and certificate generation are not implemented yet. A discovered TV cannot accept commands until pairing material has been securely provisioned. The current controls implement common navigation, power, volume, mute, and play/pause keys; other TV brands will need their own protocol adapters.

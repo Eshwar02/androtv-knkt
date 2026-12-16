@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
+import '../input/input_pad.dart';
+import '../input/sensor_input.dart';
 import '../models/tv_device.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
@@ -20,8 +24,53 @@ class RemoteScreen extends StatefulWidget {
 class _RemoteScreenState extends State<RemoteScreen> {
   final _discovery = TvDiscovery();
   final _remote = GoogleTvRemoteClient();
+  final _sensor = SensorInput();
+  late final Stream<GyroSample> _gyroStream = _sensor.gyroscope();
   TvDevice? _selectedDevice;
   bool _isScanning = false;
+  bool _trackpadMode = false;
+  bool _gyroAvailable = false;
+  bool _gyroEnabled = false;
+  DateTime _lastInputHint = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_checkGyroscope());
+  }
+
+  Future<void> _checkGyroscope() async {
+    final available = await _sensor.hasGyroscope();
+    if (mounted) setState(() => _gyroAvailable = available);
+  }
+
+  void _toggleTrackpad() {
+    setState(() {
+      _trackpadMode = !_trackpadMode;
+      if (!_trackpadMode) _gyroEnabled = false;
+    });
+  }
+
+  Future<void> _sendPadKey(RemoteKey key) async {
+    if (!_remote.isConnected) {
+      _hintInputOnce('Find and pair with a TV before using the remote.');
+      return;
+    }
+    try {
+      await _remote.send(key);
+    } on StateError {
+      _hintInputOnce('Find and pair with a TV before using the remote.');
+    } catch (error) {
+      _hintInputOnce('Command failed: $error');
+    }
+  }
+
+  void _hintInputOnce(String message) {
+    final now = DateTime.now();
+    if (now.difference(_lastInputHint) < const Duration(seconds: 3)) return;
+    _lastInputHint = now;
+    if (mounted) _showMessage(message);
+  }
 
   Future<void> _findTv() async {
     setState(() => _isScanning = true);
@@ -215,6 +264,13 @@ class _RemoteScreenState extends State<RemoteScreen> {
         title: const Text('TV Remote'),
         actions: [
           IconButton(
+            tooltip: _trackpadMode
+                ? 'Show remote buttons'
+                : 'Open trackpad and air mouse',
+            onPressed: _toggleTrackpad,
+            icon: Icon(_trackpadMode ? Icons.gamepad : Icons.touch_app),
+          ),
+          IconButton(
             tooltip: 'Appearance settings',
             onPressed: _showAppearance,
             icon: const Icon(Icons.tune),
@@ -263,70 +319,125 @@ class _RemoteScreenState extends State<RemoteScreen> {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _RoundControl(
-                        label: 'Power',
-                        icon: Icons.power_settings_new,
-                        onPressed: () => _send(RemoteKey.power),
-                        color: colorScheme.errorContainer,
-                        foreground: colorScheme.onErrorContainer,
-                      ),
-                      _RoundControl(
-                        label: 'Mute',
-                        icon: Icons.volume_off_outlined,
-                        onPressed: () => _send(RemoteKey.mute),
-                      ),
-                    ],
+                  Expanded(
+                    child: _trackpadMode
+                        ? _buildTrackpad(colorScheme)
+                        : _buildButtons(colorScheme),
                   ),
-                  const Spacer(),
-                  _DirectionPad(onPress: _send),
-                  const Spacer(),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _RoundControl(
-                        label: 'Back',
-                        icon: Icons.arrow_back,
-                        onPressed: () => _send(RemoteKey.back),
-                      ),
-                      const SizedBox(width: 18),
-                      _RoundControl(
-                        label: 'Home',
-                        icon: Icons.home_outlined,
-                        onPressed: () => _send(RemoteKey.home),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      _RoundControl(
-                        label: 'Volume down',
-                        icon: Icons.remove,
-                        onPressed: () => _send(RemoteKey.volumeDown),
-                      ),
-                      _RoundControl(
-                        label: 'Play or pause',
-                        icon: Icons.play_arrow,
-                        onPressed: () => _send(RemoteKey.playPause),
-                      ),
-                      _RoundControl(
-                        label: 'Volume up',
-                        icon: Icons.add,
-                        onPressed: () => _send(RemoteKey.volumeUp),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
                 ],
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildButtons(ColorScheme colorScheme) {
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _RoundControl(
+              label: 'Power',
+              icon: Icons.power_settings_new,
+              onPressed: () => _send(RemoteKey.power),
+              color: colorScheme.errorContainer,
+              foreground: colorScheme.onErrorContainer,
+            ),
+            _RoundControl(
+              label: 'Mute',
+              icon: Icons.volume_off_outlined,
+              onPressed: () => _send(RemoteKey.mute),
+            ),
+          ],
+        ),
+        const Spacer(),
+        _DirectionPad(onPress: _send),
+        const Spacer(),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _RoundControl(
+              label: 'Back',
+              icon: Icons.arrow_back,
+              onPressed: () => _send(RemoteKey.back),
+            ),
+            const SizedBox(width: 18),
+            _RoundControl(
+              label: 'Home',
+              icon: Icons.home_outlined,
+              onPressed: () => _send(RemoteKey.home),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _RoundControl(
+              label: 'Volume down',
+              icon: Icons.remove,
+              onPressed: () => _send(RemoteKey.volumeDown),
+            ),
+            _RoundControl(
+              label: 'Play or pause',
+              icon: Icons.play_arrow,
+              onPressed: () => _send(RemoteKey.playPause),
+            ),
+            _RoundControl(
+              label: 'Volume up',
+              icon: Icons.add,
+              onPressed: () => _send(RemoteKey.volumeUp),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _buildTrackpad(ColorScheme colorScheme) {
+    return Column(
+      children: [
+        if (_gyroAvailable)
+          FilterChip(
+            avatar: const Icon(Icons.screen_rotation, size: 18),
+            label: const Text('Air mouse'),
+            selected: _gyroEnabled,
+            onSelected: (selected) => setState(() => _gyroEnabled = selected),
+          )
+        else
+          Text(
+            'Touch trackpad',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: InputPad(
+            onKey: (key) => unawaited(_sendPadKey(key)),
+            gyroscope: _gyroEnabled ? _gyroStream : null,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _RoundControl(
+              label: 'Back',
+              icon: Icons.arrow_back,
+              onPressed: () => _send(RemoteKey.back),
+            ),
+            const SizedBox(width: 18),
+            _RoundControl(
+              label: 'Home',
+              icon: Icons.home_outlined,
+              onPressed: () => _send(RemoteKey.home),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
