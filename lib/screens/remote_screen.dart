@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
 import '../models/tv_device.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
+import '../services/google_tv_identity.dart';
 import '../services/tv_discovery.dart';
 
 class RemoteScreen extends StatefulWidget {
@@ -62,13 +64,86 @@ class _RemoteScreenState extends State<RemoteScreen> {
     setState(() => _selectedDevice = device);
     try {
       await _remote.connect(device);
-      if (mounted) _showMessage('Connected to ${device.name}.');
-    } on PairingRequiredException {
       if (mounted) {
-        _showMessage('TV found. Pairing is required before commands can be sent.');
+        setState(() {});
+        _showMessage('Connected to ${device.name}.');
       }
+    } on PairingRequiredException {
+      await _pairWithTv(device);
     } catch (error) {
       if (mounted) _showMessage('Could not connect: $error');
+    }
+  }
+
+  Future<void> _pairWithTv(TvDevice device) async {
+    final codeController = TextEditingController();
+    try {
+      await _remote.startPairing(device);
+      if (!mounted) {
+        await _remote.cancelPairing();
+        return;
+      }
+      while (true) {
+        if (!mounted) {
+          await _remote.cancelPairing();
+          return;
+        }
+        final pairingCode = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Pair ${device.name}'),
+            content: TextField(
+              controller: codeController,
+              autofocus: true,
+              maxLength: 6,
+              keyboardType: TextInputType.text,
+              textCapitalization: TextCapitalization.characters,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Pairing code',
+                hintText: '6 hexadecimal characters',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  codeController.text.trim(),
+                ),
+                child: const Text('Pair'),
+              ),
+            ],
+          ),
+        );
+
+        if (pairingCode == null) {
+          await _remote.cancelPairing();
+          return;
+        }
+
+        try {
+          await _remote.finishPairing(pairingCode);
+          if (mounted) {
+            setState(() {});
+            _showMessage('Paired with ${device.name}.');
+          }
+          return;
+        } on InvalidPairingCodeException {
+          codeController.clear();
+          if (mounted) _showMessage('That code did not match. Try again.');
+        }
+      }
+    } catch (error) {
+      await _remote.cancelPairing();
+      if (mounted) _showMessage('Pairing failed: $error');
+    } finally {
+      codeController.dispose();
     }
   }
 
@@ -339,7 +414,6 @@ class _RoundControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
