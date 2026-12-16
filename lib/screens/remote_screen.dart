@@ -99,23 +99,25 @@ class _RemoteScreenState extends State<RemoteScreen>
     setState(() => _voiceStarting = true);
     try {
       await _remote.startVoice();
-      final captures = await _voice.startCapture();
-      if (!captures) {
-        await _remote.endVoice();
-        if (mounted) _showMessage('Could not start microphone capture.');
-        return;
-      }
-      if (!mounted) {
-        await _voice.stopCapture();
-        await _remote.endVoice();
-        return;
-      }
-      _voiceSubscription = _voice.pcmChunks().listen(
+      // Subscribe before starting capture so the native EventChannel listener
+      // is attached and ready to receive PCM chunks.
+      final subscription = _voice.pcmChunks().listen(
         (chunk) {
           unawaited(_remote.sendVoiceChunk(chunk).catchError((_) {}));
         },
         onError: (_) {},
       );
+      _voiceSubscription = subscription;
+      final captures = await _voice.startCapture();
+      if (!captures || !mounted) {
+        _voiceSubscription = null;
+        await subscription.cancel();
+        await _voice.stopCapture();
+        await _remote.endVoice();
+        if (captures && !mounted) return;
+        if (mounted) _showMessage('Could not start microphone capture.');
+        return;
+      }
       _voiceTimeout = Timer(
         const Duration(seconds: 20),
         () => unawaited(_stopVoice()),
@@ -123,6 +125,9 @@ class _RemoteScreenState extends State<RemoteScreen>
       setState(() => _voiceListening = true);
       _showMessage('Listening… tap the mic to stop.');
     } catch (error) {
+      final subscription = _voiceSubscription;
+      _voiceSubscription = null;
+      await subscription?.cancel();
       await _voice.stopCapture();
       await _remote.endVoice();
       if (mounted) _showMessage('Voice search unavailable: $error');

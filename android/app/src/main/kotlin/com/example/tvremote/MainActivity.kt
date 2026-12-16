@@ -179,7 +179,6 @@ class MainActivity : FlutterActivity() {
     private fun startCapture(): Boolean {
         if (!hasMicPermission()) return false
         if (capturing) return true
-        if (voiceSink == null) return false
 
         val minBuffer = AudioRecord.getMinBufferSize(
             8000,
@@ -187,35 +186,46 @@ class MainActivity : FlutterActivity() {
             AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBuffer <= 0) return false
-        val recorder = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                8000,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuffer, 8192),
-            )
-        } catch (_: Exception) {
-            null
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC,
+        )
+        var recorder: AudioRecord? = null
+        for (source in sources) {
+            val candidate = try {
+                AudioRecord(
+                    source,
+                    8000,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuffer, 8192),
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (candidate != null &&
+                candidate.state == AudioRecord.STATE_INITIALIZED
+            ) {
+                recorder = candidate
+                break
+            }
+            candidate?.release()
         }
-        if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder?.release()
-            return false
-        }
+        val activeRecorder = recorder ?: return false
         try {
-            recorder.startRecording()
+            activeRecorder.startRecording()
         } catch (_: Exception) {
-            recorder.release()
+            activeRecorder.release()
             return false
         }
 
-        audioRecord = recorder
+        audioRecord = activeRecorder
         capturing = true
         captureThread = Thread {
             val buffer = ByteArray(2048)
             while (capturing) {
                 val read = try {
-                    recorder.read(buffer, 0, buffer.size)
+                    activeRecorder.read(buffer, 0, buffer.size)
                 } catch (_: Exception) {
                     -1
                 }
