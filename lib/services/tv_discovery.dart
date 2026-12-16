@@ -25,7 +25,9 @@ class TvDiscovery {
 
       final serviceNames = <String>{};
       final subscription = client
-          .lookup<PtrResourceRecord>(PtrResourceRecord, _serviceType)
+          .lookup<PtrResourceRecord>(
+            ResourceRecordQuery.serverPointer(_serviceType),
+          )
           .listen((record) => serviceNames.add(record.domainName));
       await Future<void>.delayed(scanDuration);
       await subscription.cancel();
@@ -33,15 +35,16 @@ class TvDiscovery {
       final devices = <String, TvDevice>{};
       for (final serviceName in serviceNames) {
         final services = await client
-            .lookup<SrvResourceRecord>(SrvResourceRecord, serviceName)
+            .lookup<SrvResourceRecord>(
+              ResourceRecordQuery.service(serviceName),
+            )
             .toList()
             .timeout(const Duration(seconds: 2), onTimeout: () => []);
 
         for (final service in services) {
           final addresses = await client
               .lookup<IPAddressResourceRecord>(
-                IPAddressResourceRecord,
-                service.target,
+                ResourceRecordQuery.addressIPv4(service.target),
               )
               .toList()
               .timeout(const Duration(seconds: 2), onTimeout: () => []);
