@@ -26,18 +26,55 @@ class GoogleTvProtocol {
 
   static Uint8List encodeKey(RemoteKey key) {
     final keyInject = CodedBufferWriter()
-      ..writeField(1, PbFieldType.OPTIONAL_ENUM, key.code)
-      ..writeField(2, PbFieldType.OPTIONAL_ENUM, shortPress);
+      ..writeField(1, PbFieldType.O3, key.code)
+      ..writeField(2, PbFieldType.O3, shortPress);
 
     final message = CodedBufferWriter()
-      ..writeField(10, PbFieldType.OPTIONAL_BYTES, keyInject.toBuffer());
+      ..writeField(10, PbFieldType.OY, keyInject.toBuffer());
     return message.toBuffer();
   }
 
   static Uint8List frame(Uint8List message) {
-    final frame = Uint8List(4 + message.length);
-    ByteData.sublistView(frame).setUint32(0, message.length, Endian.big);
-    frame.setRange(4, frame.length, message);
-    return frame;
+    final writer = CodedBufferWriter()
+      ..writeInt32NoTag(message.length)
+      ..writeRawBytes(message);
+    return writer.toBuffer();
+  }
+
+  static Stream<Uint8List> decodeFrames(Stream<List<int>> source) async* {
+    var buffer = <int>[];
+
+    await for (final chunk in source) {
+      buffer.addAll(chunk);
+      while (buffer.isNotEmpty) {
+        final header = _readFrameLength(buffer);
+        if (header == null) break;
+        if (header.length > 1024 * 1024) {
+          throw const FormatException('TV message exceeds the frame limit.');
+        }
+
+        final frameEnd = header.bytes + header.length;
+        if (buffer.length < frameEnd) break;
+        yield Uint8List.fromList(buffer.sublist(header.bytes, frameEnd));
+        buffer = buffer.sublist(frameEnd);
+      }
+    }
+
+    if (buffer.isNotEmpty) {
+      throw const FormatException('TV connection closed mid-message.');
+    }
+  }
+
+  static ({int length, int bytes})? _readFrameLength(List<int> buffer) {
+    var value = 0;
+    for (var index = 0; index < buffer.length && index < 5; index++) {
+      final byte = buffer[index];
+      value |= (byte & 0x7f) << (index * 7);
+      if ((byte & 0x80) == 0) return (length: value, bytes: index + 1);
+    }
+    if (buffer.length >= 5) {
+      throw const FormatException('Invalid TV message length prefix.');
+    }
+    return null;
   }
 }
