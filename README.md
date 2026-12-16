@@ -14,7 +14,7 @@ A local-first Android app that turns your phone into a complete **Android TV / G
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
 [![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com)
 [![Remote v2](https://img.shields.io/badge/Protocol-Remote%20v2-137C73?style=for-the-badge)](https://github.com/Eshwar02/androtv-connect)
-[![Tests](https://img.shields.io/badge/Tests-35%20passing-22E06B?style=for-the-badge&logo=checkmarx&logoColor=white)](https://github.com/Eshwar02/androtv-connect)
+[![Tests](https://img.shields.io/badge/Tests-38%20passing-22E06B?style=for-the-badge&logo=checkmarx&logoColor=white)](https://github.com/Eshwar02/androtv-connect)
 [![Local only](https://img.shields.io/badge/Cloud-None-FF2D2D?style=for-the-badge&logo=icloud&logoColor=white)](#-security--privacy)
 
 <br/>
@@ -55,7 +55,7 @@ Built carefully for low-end phones:
 | ⌨️ | **Phone keyboard for TV** | Type into the TV's focused text or number field with IME batch edits; shows a helper message and opens the keyboard when the TV requests text entry. |
 | 🧩 | **TV app launcher** | Launch suggested apps such as YouTube, Netflix, and Play Games by deep link or package, or open the TV's app drawer for every other installed app. |
 | 🕹️ | **Game controls** | On-screen virtual joystick (8-way including diagonals), face/shoulder buttons, Select/Start, haptics, and hold-for-long-press game input. |
-| 🎨 | **Adaptive appearance** | System / Light / Dark themes, a high-contrast mode, responsive layouts, text-scaling safety, and reduced-motion support. |
+| 🎨 | **Liquid-glass UI** | Deep-purple and warm-orange backdrop, frosted glossy buttons with gradient highlights, crisp short labels, short-character overflow-safe controls, System / Light / Dark themes, high contrast, and reduced-motion support. |
 | 🔐 | **Pinned local TLS** | Pair once with the 6-character TV code; the TV certificate is pinned and stored in Android secure storage. Every command stays encrypted on your LAN. |
 
 ---
@@ -293,7 +293,7 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 │       └── system_control.dart           # Keep-screen-on bridge
 ├── android/app/src/main/kotlin/.../MainActivity.kt  # mDNS lock, gyro, audio, screen, file picker bridge
 ├── proto/                                # Trimmed Remote v2 / pairing protobuf references
-├── test/                                 # 35 unit & widget tests
+├── test/                                 # 38 unit & widget tests
 ├── docs/assets/banner.svg                # Animated README banner
 └── ss/                                   # Original splash concept reference
 ```
@@ -309,13 +309,14 @@ flutter build apk --debug
 ```
 
 Current checks cover:
+- Liquid-glass remote controls, short labels, small-screen and large-text layouts, high contrast mode
 - Remote v2 protobuf key encoding, framing, configuration, ping, voice, IME text edits and app launch parsing
 - Cast v2 framing, receiver/media messages, and local HTTP Range media serving
 - Pairing protocol and RSA identity generation
 - Motion mapping, page scrolling, gyroscope math, flick detection, and virtual joystick mapping
 - Splash, keyboard, and apps screens on small high-text-scale layouts + splash navigation
 
-**Status:** `flutter analyze` clean · 35 tests passing · debug APK builds successfully.
+**Status:** `flutter analyze` clean · 38 tests passing · debug APK builds successfully.
 
 ---
 

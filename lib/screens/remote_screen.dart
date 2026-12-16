@@ -17,6 +17,7 @@ import '../services/google_tv_identity.dart';
 import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
 import '../services/voice_input.dart';
+import '../ui/liquid_glass.dart';
 import 'apps_screen.dart';
 import 'cast_screen.dart';
 import 'keyboard_screen.dart';
@@ -514,109 +515,160 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('TV Remote'),
-        actions: [
-          AnimatedBuilder(
-            animation: _cast,
-            builder: (context, _) => IconButton(
-              tooltip: _cast.hasCastSession
-                  ? 'Casting — open cast controls'
-                  : 'Cast media to TV',
-              style: _compactActionStyle,
-              onPressed: _openCast,
-              icon: Icon(
-                _cast.hasCastSession ? Icons.cast_connected : Icons.cast,
-                color: _cast.hasCastSession ? colorScheme.primary : null,
+    final theme = Theme.of(context);
+    final palette = LiquidGlassPalette.of(context);
+    return LiquidGlassBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('TV Remote'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: AnimatedBuilder(
+                animation: _cast,
+                builder: (context, _) {
+                  final active = _cast.hasCastSession;
+                  final tone = active ? GlassTone.purple : GlassTone.neutral;
+                  return GlassButton(
+                    tooltip: active
+                        ? 'Casting — open cast controls'
+                        : 'Cast media to TV',
+                    semanticLabel: active
+                        ? 'Casting — open cast controls'
+                        : 'Cast media to TV',
+                    tone: tone,
+                    borderRadius: BorderRadius.circular(999),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 38,
+                      height: 38,
+                    ),
+                    onPressed: _openCast,
+                    child: Icon(
+                      active ? Icons.cast_connected : Icons.cast,
+                      size: 20,
+                      color: palette.foregroundFor(tone: tone),
+                    ),
+                  );
+                },
               ),
             ),
-          ),
-          IconButton(
-            tooltip: 'Apps on TV',
-            style: _compactActionStyle,
-            onPressed: _openApps,
-            icon: const Icon(Icons.apps),
-          ),
-          IconButton(
-            tooltip: 'Appearance settings',
-            style: _compactActionStyle,
-            onPressed: _showAppearance,
-            icon: const Icon(Icons.tune),
-          ),
-          IconButton(
-            tooltip: _imeActive
-                ? 'TV text field active — open phone keyboard'
-                : 'Type on TV with phone keyboard',
-            style: _compactActionStyle,
-            onPressed: _openKeyboard,
-            icon: Icon(
-              Icons.keyboard,
-              color: _imeActive ? colorScheme.primary : null,
+            _appBarGlassButton(
+              tooltip: 'Apps on TV',
+              icon: Icons.apps,
+              onPressed: _openApps,
             ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.tv, color: colorScheme.primary),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _selectedDevice?.name ?? 'No TV selected',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            Text(
-                              _remote.isConnected
-                                  ? 'Connected'
-                                  : 'Not connected',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
+            _appBarGlassButton(
+              tooltip: 'Appearance settings',
+              icon: Icons.tune,
+              onPressed: _showAppearance,
+            ),
+            _appBarGlassButton(
+              tooltip: _imeActive
+                  ? 'TV text field active — open phone keyboard'
+                  : 'Type on TV with phone keyboard',
+              icon: Icons.keyboard,
+              tone: _imeActive ? GlassTone.orange : GlassTone.neutral,
+              onPressed: _openKeyboard,
+            ),
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        GlassSurface(
+                          borderRadius: BorderRadius.circular(14),
+                          padding: const EdgeInsets.all(9),
+                          child: Icon(
+                            Icons.tv,
+                            color: palette.purple,
+                            size: 20,
+                          ),
                         ),
-                      ),
-                      IconButton.filledTonal(
-                        tooltip:
-                            _isScanning ? 'Searching for TVs' : 'Find a TV',
-                        onPressed: _isScanning ? null : _findTv,
-                        icon: _isScanning
-                            ? const SizedBox.square(
-                                dimension: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.wifi_find),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  _buildModeSelector(colorScheme),
-                  const SizedBox(height: 8),
-                  _buildKeyboardBanner(colorScheme),
-                  const SizedBox(height: 10),
-                  Expanded(
-                    child: switch (_mode) {
-                      _RemoteMode.buttons => _buildButtons(colorScheme),
-                      _RemoteMode.trackpad => _buildTrackpad(colorScheme),
-                      _RemoteMode.presenter => _buildPresenter(colorScheme),
-                      _RemoteMode.games => _buildGames(colorScheme),
-                    },
-                  ),
-                ],
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _selectedDevice?.name ?? 'No TV selected',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: palette.text,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                _remote.isConnected
+                                    ? 'Connected'
+                                    : 'Not connected',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: _remote.isConnected
+                                      ? palette.orange
+                                      : palette.mutedText,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        GlassButton(
+                          tooltip:
+                              _isScanning ? 'Searching for TVs' : 'Find a TV',
+                          semanticLabel:
+                              _isScanning ? 'Searching for TVs' : 'Find a TV',
+                          tone: GlassTone.purple,
+                          borderRadius: BorderRadius.circular(999),
+                          constraints: const BoxConstraints.tightFor(
+                            width: 46,
+                            height: 46,
+                          ),
+                          onPressed: _isScanning ? null : _findTv,
+                          child: _isScanning
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.wifi_find,
+                                  color: palette.foregroundFor(
+                                    tone: GlassTone.purple,
+                                  ),
+                                ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _buildModeSelector(palette),
+                    const SizedBox(height: 8),
+                    _buildKeyboardBanner(palette),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: switch (_mode) {
+                        _RemoteMode.buttons => _buildButtons(palette),
+                        _RemoteMode.trackpad => _buildTrackpad(palette),
+                        _RemoteMode.presenter => _buildPresenter(palette),
+                        _RemoteMode.games => _buildGames(palette),
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -625,85 +677,131 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  static final ButtonStyle _compactActionStyle = IconButton.styleFrom(
-    minimumSize: const Size(42, 48),
-    maximumSize: const Size(42, 48),
-    padding: EdgeInsets.zero,
-  );
+  Widget _appBarGlassButton({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+    GlassTone tone = GlassTone.neutral,
+  }) {
+    final palette = LiquidGlassPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: GlassButton(
+        tooltip: tooltip,
+        semanticLabel: tooltip,
+        tone: tone,
+        borderRadius: BorderRadius.circular(999),
+        constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+        onPressed: onPressed,
+        child: Icon(
+          icon,
+          size: 20,
+          color: palette.foregroundFor(tone: tone),
+        ),
+      ),
+    );
+  }
 
-  Widget _buildModeSelector(ColorScheme colorScheme) {
+  Widget _buildModeSelector(LiquidGlassPalette palette) {
     const modes = [
       (_RemoteMode.buttons, 'Remote', Icons.gamepad_outlined),
       (_RemoteMode.trackpad, 'Trackpad', Icons.touch_app),
       (_RemoteMode.presenter, 'Presenter', Icons.slideshow),
       (_RemoteMode.games, 'Games', Icons.sports_esports),
     ];
-    return SizedBox(
-      height: 40,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final entry in modes)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  avatar: Icon(entry.$3, size: 17),
-                  label: Text(entry.$2),
-                  selected: _mode == entry.$1,
-                  showCheckmark: false,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => _setMode(entry.$1),
-                ),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      child: Row(
+        children: [
+          for (final entry in modes)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Builder(
+                builder: (context) {
+                  final selected = _mode == entry.$1;
+                  final tone = selected ? GlassTone.purple : GlassTone.neutral;
+                  final foreground = palette.foregroundFor(tone: tone);
+                  return GlassButton(
+                    tooltip: entry.$2,
+                    semanticLabel: entry.$2,
+                    tone: tone,
+                    borderRadius: BorderRadius.circular(999),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    constraints: const BoxConstraints(minHeight: 40),
+                    onPressed: () => _setMode(entry.$1),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(entry.$3, size: 17, color: foreground),
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 150),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              entry.$2,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelLarge
+                                  ?.copyWith(
+                                    color: foreground,
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _buildKeyboardBanner(ColorScheme colorScheme) {
+  Widget _buildKeyboardBanner(LiquidGlassPalette palette) {
     final active = _imeActive && _remote.isConnected;
-    return Material(
-      color: active
-          ? colorScheme.primaryContainer
-          : colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+    final tone = active ? GlassTone.orange : GlassTone.neutral;
+    final foreground = palette.foregroundFor(tone: tone);
+    final message = active
+        ? 'TV text field active — tap to type'
+        : 'Type on TV with your phone keyboard';
+    return Semantics(
+      button: true,
+      label: message,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: _openKeyboard,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: GlassSurface(
+          borderRadius: BorderRadius.circular(18),
+          tone: tone,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              Icon(
-                Icons.keyboard,
-                size: 20,
-                color: active
-                    ? colorScheme.onPrimaryContainer
-                    : colorScheme.onSurfaceVariant,
-              ),
+              Icon(Icons.keyboard, size: 19, color: foreground),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  active
-                      ? 'TV text field active — tap to type with your phone keyboard.'
-                      : 'Use your phone keyboard to type on the TV.',
+                  message,
+                  softWrap: true,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: active
-                            ? colorScheme.onPrimaryContainer
-                            : colorScheme.onSurfaceVariant,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                        color: foreground,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                        height: 1.2,
                       ),
                 ),
               ),
-              Icon(
-                Icons.chevron_right,
-                size: 18,
-                color: active
-                    ? colorScheme.onPrimaryContainer
-                    : colorScheme.onSurfaceVariant,
-              ),
+              Icon(Icons.chevron_right, size: 18, color: foreground),
             ],
           ),
         ),
@@ -711,7 +809,7 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _buildButtons(ColorScheme colorScheme) {
+  Widget _buildButtons(LiquidGlassPalette palette) {
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         child: ConstrainedBox(
@@ -724,13 +822,14 @@ class _RemoteScreenState extends State<RemoteScreen>
                   children: [
                     _RoundControl(
                       label: 'Power',
+                      shortLabel: 'Power',
                       icon: Icons.power_settings_new,
+                      tone: GlassTone.orange,
                       onPressed: () => _send(RemoteKey.power),
-                      color: colorScheme.errorContainer,
-                      foreground: colorScheme.onErrorContainer,
                     ),
                     _RoundControl(
                       label: 'Mute',
+                      shortLabel: 'Mute',
                       icon: Icons.volume_off_outlined,
                       onPressed: () => _send(RemoteKey.mute),
                     ),
@@ -744,23 +843,25 @@ class _RemoteScreenState extends State<RemoteScreen>
                   children: [
                     _RoundControl(
                       label: 'Back',
+                      shortLabel: 'Back',
                       icon: Icons.arrow_back,
                       onPressed: () => _send(RemoteKey.back),
                     ),
                     _RoundControl(
                       label: 'Home',
+                      shortLabel: 'Home',
                       icon: Icons.home_outlined,
                       onPressed: () => _send(RemoteKey.home),
                     ),
                     _RoundControl(
                       label: _voiceListening ? 'Listening' : 'Assistant',
+                      shortLabel: _voiceListening ? 'Live' : 'Voice',
                       icon: _voiceListening ? Icons.mic : Icons.mic_none,
+                      tone:
+                          _voiceListening ? GlassTone.purple : GlassTone.orange,
                       onPressed: () {
                         if (!_voiceStarting) unawaited(_toggleVoice());
                       },
-                      color: _voiceListening ? colorScheme.primary : null,
-                      foreground:
-                          _voiceListening ? colorScheme.onPrimary : null,
                     ),
                   ],
                 ),
@@ -770,16 +871,19 @@ class _RemoteScreenState extends State<RemoteScreen>
                   children: [
                     _RoundControl(
                       label: 'Volume down',
+                      shortLabel: 'Vol−',
                       icon: Icons.remove,
                       onPressed: () => _send(RemoteKey.volumeDown),
                     ),
                     _RoundControl(
                       label: 'Play or pause',
+                      shortLabel: 'Play',
                       icon: Icons.play_arrow,
                       onPressed: () => _send(RemoteKey.playPause),
                     ),
                     _RoundControl(
                       label: 'Volume up',
+                      shortLabel: 'Vol+',
                       icon: Icons.add,
                       onPressed: () => _send(RemoteKey.volumeUp),
                     ),
@@ -794,38 +898,61 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _buildPresenter(ColorScheme colorScheme) {
+  Widget _buildPresenter(LiquidGlassPalette palette) {
     return Column(
       children: [
         Row(
           children: [
-            Icon(Icons.timer_outlined, color: colorScheme.primary),
+            Icon(Icons.timer_outlined, color: palette.orange),
             const SizedBox(width: 8),
-            Text(
-              _formatDuration(_presenterElapsed),
-              style: Theme.of(context).textTheme.headlineSmall,
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _formatDuration(_presenterElapsed),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        color: palette.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
             ),
             const Spacer(),
-            IconButton.filledTonal(
+            GlassButton(
               tooltip: _presenterTimerRunning
                   ? 'Pause presentation timer'
                   : 'Start presentation timer',
+              tone:
+                  _presenterTimerRunning ? GlassTone.purple : GlassTone.neutral,
+              borderRadius: BorderRadius.circular(999),
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
               onPressed: _togglePresenterTimer,
-              icon: Icon(
+              child: Icon(
                 _presenterTimerRunning ? Icons.pause : Icons.play_arrow,
+                size: 21,
+                color: palette.foregroundFor(
+                  tone: _presenterTimerRunning
+                      ? GlassTone.purple
+                      : GlassTone.neutral,
+                ),
               ),
             ),
             const SizedBox(width: 8),
-            IconButton(
+            GlassButton(
               tooltip: 'Reset presentation timer',
+              borderRadius: BorderRadius.circular(999),
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
               onPressed:
                   _presenterElapsed == Duration.zero && !_presenterTimerRunning
                       ? null
                       : _resetPresenterTimer,
-              icon: const Icon(Icons.restart_alt),
+              child: Icon(Icons.restart_alt, size: 21, color: palette.text),
             ),
           ],
         ),
+        const SizedBox(height: 4),
         if (_gyroAvailable)
           FilterChip(
             avatar: const Icon(Icons.screen_rotation, size: 18),
@@ -835,8 +962,12 @@ class _RemoteScreenState extends State<RemoteScreen>
           )
         else
           Text(
-            'Presenter mode',
-            style: Theme.of(context).textTheme.labelLarge,
+            'Presenter',
+            maxLines: 1,
+            softWrap: false,
+            style: Theme.of(
+              context,
+            ).textTheme.labelLarge?.copyWith(color: palette.mutedText),
           ),
         const SizedBox(height: 12),
         Expanded(
@@ -849,18 +980,93 @@ class _RemoteScreenState extends State<RemoteScreen>
         Row(
           children: [
             Expanded(
-              child: FilledButton.tonalIcon(
+              child: GlassButton(
+                tooltip: 'Previous slide',
                 onPressed: () => unawaited(_sendPadKey(RemoteKey.pageUp)),
-                icon: const Icon(Icons.skip_previous),
-                label: const Text('Previous'),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minHeight: 52),
+                child: SizedBox(
+                  height: 52,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.skip_previous,
+                              size: 19,
+                              color: palette.text,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Prev',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelLarge
+                                  ?.copyWith(
+                                    color: palette.text,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: FilledButton.icon(
+              child: GlassButton(
+                tooltip: 'Next slide',
+                tone: GlassTone.purple,
                 onPressed: () => unawaited(_sendPadKey(RemoteKey.pageDown)),
-                icon: const Icon(Icons.skip_next),
-                label: const Text('Next'),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minHeight: 52),
+                child: SizedBox(
+                  height: 52,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.skip_next,
+                              size: 19,
+                              color: palette.foregroundFor(
+                                tone: GlassTone.purple,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Next',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelLarge
+                                  ?.copyWith(
+                                    color: palette.foregroundFor(
+                                      tone: GlassTone.purple,
+                                    ),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
@@ -871,16 +1077,19 @@ class _RemoteScreenState extends State<RemoteScreen>
           children: [
             _RoundControl(
               label: 'Back',
+              shortLabel: 'Back',
               icon: Icons.arrow_back,
               onPressed: () => _send(RemoteKey.back),
             ),
             _RoundControl(
               label: 'Play or pause',
+              shortLabel: 'Play',
               icon: Icons.play_arrow,
               onPressed: () => _send(RemoteKey.playPause),
             ),
             _RoundControl(
               label: 'Home',
+              shortLabel: 'Home',
               icon: Icons.home_outlined,
               onPressed: () => _send(RemoteKey.home),
             ),
@@ -890,7 +1099,7 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _buildTrackpad(ColorScheme colorScheme) {
+  Widget _buildTrackpad(LiquidGlassPalette palette) {
     return Column(
       children: [
         if (_gyroAvailable)
@@ -902,8 +1111,12 @@ class _RemoteScreenState extends State<RemoteScreen>
           )
         else
           Text(
-            'Touch trackpad',
-            style: Theme.of(context).textTheme.labelLarge,
+            'Trackpad',
+            maxLines: 1,
+            softWrap: false,
+            style: Theme.of(
+              context,
+            ).textTheme.labelLarge?.copyWith(color: palette.mutedText),
           ),
         const SizedBox(height: 12),
         Expanded(
@@ -918,12 +1131,14 @@ class _RemoteScreenState extends State<RemoteScreen>
           children: [
             _RoundControl(
               label: 'Back',
+              shortLabel: 'Back',
               icon: Icons.arrow_back,
               onPressed: () => _send(RemoteKey.back),
             ),
             const SizedBox(width: 18),
             _RoundControl(
               label: 'Home',
+              shortLabel: 'Home',
               icon: Icons.home_outlined,
               onPressed: () => _send(RemoteKey.home),
             ),
@@ -933,29 +1148,44 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _buildGames(ColorScheme colorScheme) {
+  Widget _buildGames(LiquidGlassPalette palette) {
     final theme = Theme.of(context);
     return Column(
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            IconButton.filledTonal(
+            GlassButton(
               tooltip: 'Back',
+              borderRadius: BorderRadius.circular(999),
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
               onPressed: () => _send(RemoteKey.back),
-              icon: const Icon(Icons.arrow_back),
+              child: Icon(Icons.arrow_back, size: 21, color: palette.text),
             ),
             const SizedBox(width: 8),
-            IconButton.filledTonal(
+            GlassButton(
               tooltip: 'Home',
+              borderRadius: BorderRadius.circular(999),
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
               onPressed: () => _send(RemoteKey.home),
-              icon: const Icon(Icons.home_outlined),
+              child: Icon(
+                Icons.home_outlined,
+                size: 21,
+                color: palette.text,
+              ),
             ),
             const SizedBox(width: 8),
-            IconButton.filledTonal(
+            GlassButton(
               tooltip: 'Play or pause',
+              tone: GlassTone.purple,
+              borderRadius: BorderRadius.circular(999),
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
               onPressed: () => _send(RemoteKey.playPause),
-              icon: const Icon(Icons.play_arrow),
+              child: Icon(
+                Icons.play_arrow,
+                size: 21,
+                color: palette.foregroundFor(tone: GlassTone.purple),
+              ),
             ),
           ],
         ),
@@ -981,7 +1211,15 @@ class _RemoteScreenState extends State<RemoteScreen>
                             onDirectionChanged: _onJoystickDirection,
                           ),
                           const SizedBox(height: 6),
-                          Text('Joystick', style: theme.textTheme.labelMedium),
+                          Text(
+                            'Joystick',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: palette.mutedText,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -991,7 +1229,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                     child: Center(
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: _buildGameButtons(colorScheme),
+                        child: _buildGameButtons(palette),
                       ),
                     ),
                   ),
@@ -1002,24 +1240,29 @@ class _RemoteScreenState extends State<RemoteScreen>
         ),
         const SizedBox(height: 6),
         Text(
-          'Hold face buttons for continuous actions · Joystick maps to D-pad and diagonals',
+          'Hold buttons for continuous play · Joystick = D-pad',
           textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: palette.mutedText,
+            height: 1.2,
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildGameButtons(ColorScheme colorScheme) {
+  Widget _buildGameButtons(LiquidGlassPalette palette) {
     Widget hold(
       String label,
       RemoteKey key, {
+      String? semanticLabel,
       double width = 52,
       double height = 52,
       Color? color,
     }) {
       return _GameButton(
         label: label,
+        semanticLabel: semanticLabel,
         width: width,
         height: height,
         color: color,
@@ -1034,18 +1277,18 @@ class _RemoteScreenState extends State<RemoteScreen>
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            hold('L1', RemoteKey.buttonL1),
+            hold('L1', RemoteKey.buttonL1, semanticLabel: 'Left bumper'),
             const SizedBox(width: 16),
-            hold('R1', RemoteKey.buttonR1),
+            hold('R1', RemoteKey.buttonR1, semanticLabel: 'Right bumper'),
           ],
         ),
         const SizedBox(height: 8),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            hold('L2', RemoteKey.buttonL2),
+            hold('L2', RemoteKey.buttonL2, semanticLabel: 'Left trigger'),
             const SizedBox(width: 16),
-            hold('R2', RemoteKey.buttonR2),
+            hold('R2', RemoteKey.buttonR2, semanticLabel: 'Right trigger'),
           ],
         ),
         const SizedBox(height: 10),
@@ -1060,6 +1303,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                 child: hold(
                   'Y',
                   RemoteKey.buttonY,
+                  semanticLabel: 'Game button Y',
                   color: const Color(0xFFFFB300),
                 ),
               ),
@@ -1069,6 +1313,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                 child: hold(
                   'X',
                   RemoteKey.buttonX,
+                  semanticLabel: 'Game button X',
                   color: const Color(0xFF42A5F5),
                 ),
               ),
@@ -1078,6 +1323,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                 child: hold(
                   'B',
                   RemoteKey.buttonB,
+                  semanticLabel: 'Game button B',
                   color: const Color(0xFFEF5350),
                 ),
               ),
@@ -1087,6 +1333,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                 child: hold(
                   'A',
                   RemoteKey.buttonA,
+                  semanticLabel: 'Game button A',
                   color: const Color(0xFF66BB6A),
                 ),
               ),
@@ -1098,13 +1345,20 @@ class _RemoteScreenState extends State<RemoteScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             hold(
-              'SELECT',
+              'Sel',
               RemoteKey.buttonSelect,
+              semanticLabel: 'Select button',
               width: 72,
               height: 38,
             ),
             const SizedBox(width: 12),
-            hold('START', RemoteKey.buttonStart, width: 72, height: 38),
+            hold(
+              'Start',
+              RemoteKey.buttonStart,
+              semanticLabel: 'Start button',
+              width: 72,
+              height: 38,
+            ),
           ],
         ),
       ],
@@ -1117,12 +1371,14 @@ class _GameButton extends StatefulWidget {
     required this.label,
     required this.onDown,
     required this.onUp,
+    this.semanticLabel,
     this.width = 52,
     this.height = 52,
     this.color,
   });
 
   final String label;
+  final String? semanticLabel;
   final VoidCallback onDown;
   final VoidCallback onUp;
   final double width;
@@ -1156,55 +1412,44 @@ class _GameButtonState extends State<_GameButton> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final accent = widget.color ?? scheme.primary;
+    final palette = LiquidGlassPalette.of(context);
+    final foreground = palette.foregroundFor(accent: widget.color);
     return Semantics(
       button: true,
-      label: 'Game button ${widget.label}',
+      label: widget.semanticLabel ?? widget.label,
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (_) => _down(),
         onPointerUp: (_) => _up(),
         onPointerCancel: (_) => _up(),
-        child: Container(
-          width: widget.width,
-          height: widget.height,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: _pressed
-                ? accent.withValues(alpha: widget.color == null ? 0.45 : 0.5)
-                : (widget.color == null
-                    ? scheme.surfaceContainerHighest
-                    : accent.withValues(alpha: 0.2)),
+        child: AnimatedScale(
+          scale: _pressed ? 0.94 : 1,
+          duration: const Duration(milliseconds: 70),
+          curve: Curves.easeOut,
+          child: GlassSurface(
             borderRadius: BorderRadius.circular(widget.height / 2),
-            border: Border.all(
-              color: widget.color == null
-                  ? scheme.outlineVariant
-                  : accent.withValues(alpha: 0.85),
-              width: 1.5,
-            ),
-            boxShadow: _pressed
-                ? const []
-                : [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
+            pressed: _pressed,
+            customAccent: widget.color,
+            child: SizedBox(
+              width: widget.width,
+              height: widget.height,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.3,
+                            color: foreground,
+                          ),
                     ),
-                  ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                widget.label,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: widget.color == null
-                          ? scheme.onSurface
-                          : scheme.onSurface,
-                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1278,22 +1523,21 @@ class _PadButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      label: label,
-      child: IconButton(
+    final palette = LiquidGlassPalette.of(context);
+    final tone = filled ? GlassTone.purple : GlassTone.neutral;
+    return Center(
+      child: GlassButton(
         tooltip: label,
+        semanticLabel: label,
+        tone: tone,
+        borderRadius: BorderRadius.circular(999),
+        constraints: const BoxConstraints.tightFor(width: 66, height: 66),
         onPressed: onPressed,
-        style: IconButton.styleFrom(
-          backgroundColor: filled
-              ? colorScheme.primary
-              : colorScheme.surfaceContainerHighest,
-          foregroundColor:
-              filled ? colorScheme.onPrimary : colorScheme.onSurface,
-          shape: const CircleBorder(),
+        child: Icon(
+          icon,
+          size: filled ? 20 : 34,
+          color: palette.foregroundFor(tone: tone),
         ),
-        icon: Icon(icon, size: filled ? 18 : 34),
       ),
     );
   }
@@ -1304,40 +1548,49 @@ class _RoundControl extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.onPressed,
-    this.color,
-    this.foreground,
+    this.shortLabel,
+    this.tone = GlassTone.neutral,
   });
 
   final String label;
+  final String? shortLabel;
   final IconData icon;
   final VoidCallback onPressed;
-  final Color? color;
-  final Color? foreground;
+  final GlassTone tone;
 
   @override
   Widget build(BuildContext context) {
+    final palette = LiquidGlassPalette.of(context);
+    final foreground = palette.foregroundFor(tone: tone);
+    final displayLabel = shortLabel ?? label;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton.filledTonal(
+        GlassButton(
           tooltip: label,
+          semanticLabel: label,
+          tone: tone,
+          borderRadius: BorderRadius.circular(999),
+          constraints: const BoxConstraints.tightFor(width: 58, height: 58),
           onPressed: onPressed,
-          style: IconButton.styleFrom(
-            minimumSize: const Size(54, 54),
-            backgroundColor: color,
-            foregroundColor: foreground,
-          ),
-          icon: Icon(icon),
+          child: Icon(icon, size: 25, color: foreground),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 5),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 88),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.labelSmall,
+          constraints: const BoxConstraints(maxWidth: 86),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              displayLabel,
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: palette.text,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                  ),
+            ),
           ),
         ),
       ],

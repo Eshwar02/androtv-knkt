@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../services/google_tv_protocol.dart';
+import '../ui/liquid_glass.dart';
 
 /// Virtual gamepad joystick that translates drag direction into held D-pad
 /// game keys (including diagonals). Works without any phone sensors.
@@ -70,86 +71,106 @@ class _GameJoystickState extends State<GameJoystick> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final palette = LiquidGlassPalette.of(context);
     final thumbSize = math.min(72.0, widget.size * 0.36);
-    final arrowColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.55);
+    final arrowColor = palette.mutedText.withValues(alpha: 0.62);
     final active = _direction != null;
     return Semantics(
       label: 'Game joystick. Drag to move up, down, left, right or diagonal.',
       child: SizedBox(
         width: widget.size,
         height: widget.size,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final size = constraints.biggest;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanStart: (details) => _updateDrag(details.localPosition, size),
-              onPanUpdate: (details) =>
-                  _updateDrag(details.localPosition, size),
-              onPanEnd: (_) => _release(),
-              onPanCancel: _release,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colorScheme.surfaceContainerHighest,
-                      border: Border.all(
-                        color: active
-                            ? colorScheme.primary
-                            : colorScheme.outlineVariant,
-                        width: active ? 2.5 : 1.5,
-                      ),
-                    ),
-                  ),
-                  Align(
-                    alignment: const Alignment(0, -0.72),
-                    child: Icon(Icons.keyboard_arrow_up, color: arrowColor),
-                  ),
-                  Align(
-                    alignment: const Alignment(0, 0.72),
-                    child: Icon(Icons.keyboard_arrow_down, color: arrowColor),
-                  ),
-                  Align(
-                    alignment: const Alignment(-0.72, 0),
-                    child: Icon(Icons.keyboard_arrow_left, color: arrowColor),
-                  ),
-                  Align(
-                    alignment: const Alignment(0.72, 0),
-                    child: Icon(Icons.keyboard_arrow_right, color: arrowColor),
-                  ),
-                  Transform.translate(
-                    offset: _drag,
-                    child: Container(
-                      width: thumbSize,
-                      height: thumbSize,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: active
-                            ? colorScheme.primary
-                            : colorScheme.primaryContainer,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.22),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
+        child: GlassSurface(
+          borderRadius: BorderRadius.circular(widget.size / 2),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = constraints.biggest;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (details) =>
+                    _updateDrag(details.localPosition, size),
+                onPanUpdate: (details) =>
+                    _updateDrag(details.localPosition, size),
+                onPanEnd: (_) => _release(),
+                onPanCancel: _release,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Align(
+                      alignment: const Alignment(0, -0.72),
                       child: Icon(
-                        Icons.drag_indicator,
-                        color: active
-                            ? colorScheme.onPrimary
-                            : colorScheme.onPrimaryContainer,
+                        Icons.keyboard_arrow_up,
+                        color: arrowColor,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
+                    Align(
+                      alignment: const Alignment(0, 0.72),
+                      child: Icon(
+                        Icons.keyboard_arrow_down,
+                        color: arrowColor,
+                      ),
+                    ),
+                    Align(
+                      alignment: const Alignment(-0.72, 0),
+                      child: Icon(
+                        Icons.keyboard_arrow_left,
+                        color: arrowColor,
+                      ),
+                    ),
+                    Align(
+                      alignment: const Alignment(0.72, 0),
+                      child: Icon(
+                        Icons.keyboard_arrow_right,
+                        color: arrowColor,
+                      ),
+                    ),
+                    Transform.translate(
+                      offset: _drag,
+                      child: Container(
+                        width: thumbSize,
+                        height: thumbSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: active
+                                ? [palette.orange, palette.orangeDeep]
+                                : [palette.purple, palette.purpleDeep],
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(
+                              alpha: active ? 0.56 : 0.4,
+                            ),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: (active
+                                      ? palette.orangeGlow
+                                      : palette.purpleGlow)
+                                  .withValues(alpha: active ? 0.42 : 0.28),
+                              blurRadius: 16,
+                              spreadRadius: -4,
+                            ),
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.22),
+                              blurRadius: 8,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.drag_indicator,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

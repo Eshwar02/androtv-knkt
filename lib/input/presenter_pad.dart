@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/google_tv_protocol.dart';
+import '../ui/liquid_glass.dart';
 import 'flick_detector.dart';
 import 'gyro_pointer.dart';
 
@@ -110,7 +111,7 @@ class _PresenterPadState extends State<PresenterPad> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final palette = LiquidGlassPalette.of(context);
     final textTheme = Theme.of(context).textTheme;
     final airFlickActive = widget.gyroscope != null;
     return Semantics(
@@ -122,36 +123,57 @@ class _PresenterPadState extends State<PresenterPad> {
         onPointerMove: _onPointerMove,
         onPointerUp: _onPointerUp,
         onPointerCancel: _onPointerCancel,
-        child: Container(
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: colorScheme.outlineVariant),
-          ),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  airFlickActive
-                      ? Icons.screen_rotation
-                      : Icons.swap_horiz,
-                  size: 44,
-                  color: colorScheme.primary,
+        child: GlassSurface(
+          borderRadius: BorderRadius.circular(24),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxWidth =
+                  constraints.maxWidth > 32 ? constraints.maxWidth - 32 : 0.0;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxWidth),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            airFlickActive
+                                ? Icons.screen_rotation
+                                : Icons.swap_horiz,
+                            size: 44,
+                            color: palette.purple,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Swipe to change slides',
+                            maxLines: 2,
+                            textAlign: TextAlign.center,
+                            style: textTheme.titleMedium?.copyWith(
+                              color: palette.text,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            airFlickActive
+                                ? 'Air flick · tap to advance'
+                                : 'Left next · Right previous · Tap advance',
+                            maxLines: 2,
+                            textAlign: TextAlign.center,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: palette.mutedText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 12),
-                Text('Swipe to change slides', style: textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  airFlickActive
-                      ? 'Air flick active · tap to advance'
-                      : 'Left: next · Right: previous · Tap to advance',
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodySmall,
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),

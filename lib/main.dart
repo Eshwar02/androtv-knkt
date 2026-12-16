@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'app_settings.dart';
 import 'screens/splash_screen.dart';
+import 'ui/liquid_glass.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,43 +32,97 @@ class TvRemoteApp extends StatelessWidget {
   }
 
   ThemeData _buildTheme(Brightness brightness, bool highContrast) {
-    final colorScheme = highContrast
-        ? brightness == Brightness.dark
-            ? const ColorScheme.dark(
-                primary: Colors.yellow,
-                onPrimary: Colors.black,
-                secondary: Colors.white,
-                onSecondary: Colors.black,
-                surface: Colors.black,
-                onSurface: Colors.white,
-                error: Color(0xFFFF6B6B),
-                onError: Colors.black,
-                outline: Colors.white,
-              )
-            : const ColorScheme.light(
-                primary: Colors.black,
-                onPrimary: Colors.white,
-                secondary: Colors.black,
-                onSecondary: Colors.white,
-                surface: Colors.white,
-                onSurface: Colors.black,
-                error: Color(0xFF9B0000),
-                onError: Colors.white,
-                outline: Colors.black,
-              )
-        : ColorScheme.fromSeed(
-            seedColor: const Color(0xFF137C73),
-            brightness: brightness,
-          );
+    final ColorScheme colorScheme;
+    if (highContrast) {
+      colorScheme = brightness == Brightness.dark
+          ? const ColorScheme.dark(
+              primary: Colors.yellow,
+              onPrimary: Colors.black,
+              secondary: Colors.white,
+              onSecondary: Colors.black,
+              surface: Colors.black,
+              onSurface: Colors.white,
+              error: Color(0xFFFF6B6B),
+              onError: Colors.black,
+              outline: Colors.white,
+            )
+          : const ColorScheme.light(
+              primary: Colors.black,
+              onPrimary: Colors.white,
+              secondary: Colors.black,
+              onSecondary: Colors.white,
+              surface: Colors.white,
+              onSurface: Colors.black,
+              error: Color(0xFF9B0000),
+              onError: Colors.white,
+              outline: Colors.black,
+            );
+    } else if (brightness == Brightness.dark) {
+      colorScheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF8B5CF6),
+        brightness: Brightness.dark,
+      ).copyWith(
+        primary: const Color(0xFFC084FC),
+        onPrimary: const Color(0xFF230A3D),
+        primaryContainer: const Color(0xFF4C1D95),
+        onPrimaryContainer: const Color(0xFFF3E8FF),
+        secondary: const Color(0xFFFF9A4A),
+        onSecondary: const Color(0xFF2A1200),
+        secondaryContainer: const Color(0xFF7C2D12),
+        onSecondaryContainer: const Color(0xFFFFEDD5),
+        surface: const Color(0xFF150A2B),
+        onSurface: const Color(0xFFFAF5FF),
+        surfaceContainerHighest: const Color(0xFF2D1850),
+        onSurfaceVariant: const Color(0xFFD8C7F0),
+        outline: const Color(0xFF9B7BC4),
+        outlineVariant: const Color(0xFF4A2B70),
+        error: const Color(0xFFFF7A6B),
+        onError: const Color(0xFF2A0500),
+        errorContainer: const Color(0xFF7F1D1D),
+        onErrorContainer: const Color(0xFFFFE4E0),
+      );
+    } else {
+      colorScheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF8B5CF6),
+        brightness: Brightness.light,
+      ).copyWith(
+        primary: const Color(0xFF6D28D9),
+        onPrimary: Colors.white,
+        primaryContainer: const Color(0xFFEDE0FF),
+        onPrimaryContainer: const Color(0xFF2A1248),
+        secondary: const Color(0xFFEA580C),
+        onSecondary: Colors.white,
+        secondaryContainer: const Color(0xFFFFE4D1),
+        onSecondaryContainer: const Color(0xFF3A1700),
+        surface: const Color(0xFFFAF6FF),
+        onSurface: const Color(0xFF22103D),
+        surfaceContainerHighest: const Color(0xFFEDE3FF),
+        onSurfaceVariant: const Color(0xFF5D427F),
+        outline: const Color(0xFF8B6BB5),
+        outlineVariant: const Color(0xFFD6C3F0),
+      );
+    }
 
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: colorScheme.surface,
+      extensions: [LiquidGlassTheme(highContrast: highContrast)],
       appBarTheme: AppBarTheme(
-        backgroundColor: colorScheme.surface,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         foregroundColor: colorScheme.onSurface,
         centerTitle: false,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: colorScheme.inverseSurface,
+        contentTextStyle: TextStyle(color: colorScheme.onInverseSurface),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
