@@ -40,6 +40,18 @@ class GoogleTvRemoteClient {
   static String _credentialKey(String host, String field) =>
       'google_tv.${Uri.encodeComponent(host)}.$field';
 
+  /// TVs often present a certificate whose name does not match their IP
+  /// address. We already pinned the exact TV certificate during pairing, so
+  /// verify that match instead of doing hostname verification.
+  static bool _matchesStoredCertificate(
+    X509Certificate certificate,
+    String storedPem,
+  ) {
+    String normalize(String pem) =>
+        pem.replaceAll('\r\n', '\n').trim();
+    return normalize(certificate.pem) == normalize(storedPem);
+  }
+
   Future<void> connect(TvDevice device) async {
     await disconnect();
     final tvCertificate = await _storage.read(
@@ -67,6 +79,8 @@ class GoogleTvRemoteClient {
       device.host,
       device.port,
       context: context,
+      onBadCertificate: (certificate) =>
+          _matchesStoredCertificate(certificate, tvCertificate),
       timeout: const Duration(seconds: 5),
     );
     final socket = _socket!;
