@@ -13,6 +13,7 @@ enum RemoteKey {
   volumeUp(24),
   volumeDown(25),
   power(26),
+  search(84),
   playPause(85),
   mute(91),
   pageUp(92),
@@ -23,17 +24,164 @@ enum RemoteKey {
   final int code;
 }
 
-class GoogleTvProtocol {
-  static const shortPress = 3;
+enum RemoteDirection {
+  startLong(1),
+  endLong(2),
+  short(3);
 
-  static Uint8List encodeKey(RemoteKey key) {
+  const RemoteDirection(this.code);
+
+  final int code;
+}
+
+/// A parsed message received from the TV, exposing only fields the app needs.
+class IncomingTvMessage {
+  const IncomingTvMessage({
+    this.supportedFeatures,
+    this.setActive = false,
+    this.pingRequest,
+    this.voiceSessionId,
+  });
+
+  final int? supportedFeatures;
+  final bool setActive;
+  final int? pingRequest;
+  final int? voiceSessionId;
+}
+
+class GoogleTvProtocol {
+  static const shortPress = RemoteDirection.short;
+  static const int featurePing = 1 << 0;
+  static const int featureKey = 1 << 1;
+  static const int featureIme = 1 << 2;
+  static const int featureVoice = 1 << 3;
+  static const int featurePower = 1 << 5;
+  static const int featureVolume = 1 << 6;
+  static const int featureAppLink = 1 << 9;
+
+  static const int activeFeatures = featurePing |
+      featureKey |
+      featurePower |
+      featureVolume |
+      featureAppLink |
+      featureVoice;
+
+  static const int voiceChunkSize = 20 * 1024;
+  static const int voiceMinChunkSize = 8 * 1024;
+
+  static Uint8List encodeKey(
+    RemoteKey key, {
+    RemoteDirection direction = shortPress,
+  }) {
     final keyInject = CodedBufferWriter()
       ..writeField(1, PbFieldType.O3, key.code)
-      ..writeField(2, PbFieldType.O3, shortPress);
+      ..writeField(2, PbFieldType.O3, direction.code);
 
     final message = CodedBufferWriter()
       ..writeField(10, PbFieldType.OY, keyInject.toBuffer());
     return message.toBuffer();
+  }
+
+  static Uint8List encodeConfigureResponse(int features) {
+    final deviceInfo = CodedBufferWriter()
+      ..writeField(3, PbFieldType.O3, 1)
+      ..writeField(4, PbFieldType.OS, '1')
+      ..writeField(5, PbFieldType.OS, 'tvremote')
+      ..writeField(6, PbFieldType.OS, '0.1.0');
+    final configure = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, features)
+      ..writeField(2, PbFieldType.OY, deviceInfo.toBuffer());
+    return (CodedBufferWriter()
+          ..writeField(1, PbFieldType.OY, configure.toBuffer()))
+        .toBuffer();
+  }
+
+  static Uint8List encodeSetActiveResponse(int features) {
+    final setActive = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, features);
+    return (CodedBufferWriter()
+          ..writeField(2, PbFieldType.OY, setActive.toBuffer()))
+        .toBuffer();
+  }
+
+  static Uint8List encodePingResponse(int val1) {
+    final ping = CodedBufferWriter()..writeField(1, PbFieldType.O3, val1);
+    return (CodedBufferWriter()
+          ..writeField(9, PbFieldType.OY, ping.toBuffer()))
+        .toBuffer();
+  }
+
+  static Uint8List encodeVoiceBegin(int sessionId) {
+    final begin = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, sessionId);
+    return (CodedBufferWriter()
+          ..writeField(30, PbFieldType.OY, begin.toBuffer()))
+        .toBuffer();
+  }
+
+  static Uint8List encodeVoicePayload(int sessionId, Uint8List samples) {
+    final payload = CodedBufferWriter()
+      ..writeField(1, PbFieldType.O3, sessionId)
+      ..writeField(2, PbFieldType.OY, samples);
+    return (CodedBufferWriter()
+          ..writeField(31, PbFieldType.OY, payload.toBuffer()))
+        .toBuffer();
+  }
+
+  static Uint8List encodeVoiceEnd(int sessionId) {
+    final end = CodedBufferWriter()..writeField(1, PbFieldType.O3, sessionId);
+    return (CodedBufferWriter()
+          ..writeField(32, PbFieldType.OY, end.toBuffer()))
+        .toBuffer();
+  }
+
+  /// Parses the handful of server fields used by the remote client.
+  static IncomingTvMessage parseIncoming(Uint8List message) {
+    int? supportedFeatures;
+    var setActive = false;
+    int? pingRequest;
+    int? voiceSessionId;
+
+    final reader = CodedBufferReader(message);
+    while (!reader.isAtEnd()) {
+      final tag = reader.readTag();
+      final field = getTagFieldNumber(tag);
+      if (getTagWireType(tag) != WIRETYPE_LENGTH_DELIMITED) {
+        reader.skipField(tag);
+        continue;
+      }
+      final nested = reader.readBytes();
+      switch (field) {
+        case 1:
+          supportedFeatures = _readInt32Field(nested, 1) ?? activeFeatures;
+        case 2:
+          setActive = true;
+        case 8:
+          pingRequest = _readInt32Field(nested, 1) ?? 0;
+        case 30:
+          voiceSessionId = _readInt32Field(nested, 1);
+      }
+    }
+
+    return IncomingTvMessage(
+      supportedFeatures: supportedFeatures,
+      setActive: setActive,
+      pingRequest: pingRequest,
+      voiceSessionId: voiceSessionId,
+    );
+  }
+
+  static int? _readInt32Field(Uint8List message, int wantedField) {
+    final reader = CodedBufferReader(message);
+    while (!reader.isAtEnd()) {
+      final tag = reader.readTag();
+      if (getTagFieldNumber(tag) == wantedField &&
+          getTagWireType(tag) == WIRETYPE_VARINT) {
+        return reader.readInt32();
+      }
+      if (!reader.skipField(tag)) break;
+    }
+    return null;
   }
 
   static Uint8List frame(Uint8List message) {

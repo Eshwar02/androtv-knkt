@@ -23,6 +23,12 @@ class GoogleTvRemoteClient {
 
   final FlutterSecureStorage _storage;
   SecureSocket? _socket;
+  StreamSubscription<Uint8List>? _framesSub;
+  int _activeFeatures = GoogleTvProtocol.activeFeatures;
+  Completer<void>? _configured;
+  Completer<int>? _voiceBegin;
+  int? _voiceSessionId;
+  final BytesBuilder _voiceBuffer = BytesBuilder(copy: false);
   SecureSocket? _pairingSocket;
   StreamIterator<Uint8List>? _pairingFrames;
   TvDevice? _pairingDevice;
@@ -64,8 +70,11 @@ class GoogleTvRemoteClient {
       timeout: const Duration(seconds: 5),
     );
     final socket = _socket!;
-    socket.listen(
-      (_) {},
+    _activeFeatures = GoogleTvProtocol.activeFeatures;
+    final configured = Completer<void>();
+    _configured = configured;
+    _framesSub = GoogleTvProtocol.decodeFrames(socket).listen(
+      _handleIncoming,
       onDone: () {
         if (identical(_socket, socket)) _socket = null;
       },
@@ -74,6 +83,48 @@ class GoogleTvRemoteClient {
       },
       cancelOnError: true,
     );
+    try {
+      await configured.future.timeout(const Duration(milliseconds: 800));
+    } on TimeoutException {
+      // Some TVs do not require the configure exchange before key injection.
+    }
+  }
+
+  void _handleIncoming(Uint8List frame) {
+    final IncomingTvMessage message;
+    try {
+      message = GoogleTvProtocol.parseIncoming(frame);
+    } catch (_) {
+      return;
+    }
+
+    if (message.supportedFeatures != null) {
+      _activeFeatures &= message.supportedFeatures!;
+      _writeMessage(
+        GoogleTvProtocol.encodeConfigureResponse(_activeFeatures),
+      );
+      final configured = _configured;
+      if (configured != null && !configured.isCompleted) configured.complete();
+    }
+    if (message.setActive) {
+      _writeMessage(GoogleTvProtocol.encodeSetActiveResponse(_activeFeatures));
+    }
+    if (message.pingRequest != null) {
+      _writeMessage(GoogleTvProtocol.encodePingResponse(message.pingRequest!));
+    }
+    if (message.voiceSessionId != null) {
+      final pending = _voiceBegin;
+      if (pending != null && !pending.isCompleted) {
+        pending.complete(message.voiceSessionId!);
+      }
+    }
+  }
+
+  void _writeMessage(Uint8List message) {
+    final socket = _socket;
+    if (socket == null) return;
+    socket.add(GoogleTvProtocol.frame(message));
+    unawaited(socket.flush().catchError((_) {}));
   }
 
   Future<void> startPairing(TvDevice device) async {
@@ -147,16 +198,143 @@ class GoogleTvRemoteClient {
 
   Future<void> cancelPairing() => _closePairingSession();
 
-  Future<void> send(RemoteKey key) async {
+  Future<void> send(
+    RemoteKey key, {
+    RemoteDirection direction = GoogleTvProtocol.shortPress,
+  }) async {
     final socket = _socket;
     if (socket == null) {
       throw StateError('Connect and pair with a TV before sending commands.');
     }
-    socket.add(GoogleTvProtocol.frame(GoogleTvProtocol.encodeKey(key)));
+    socket.add(
+      GoogleTvProtocol.frame(
+        GoogleTvProtocol.encodeKey(key, direction: direction),
+      ),
+    );
+    await socket.flush();
+  }
+
+  /// Sends KEYCODE_SEARCH to open the TV assistant and waits for the TV to
+  /// create a voice session. Returns the session id to stream audio against.
+  Future<int> startVoice({
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    if (_socket == null) {
+      throw StateError('Connect and pair with a TV before sending commands.');
+    }
+    if (_voiceBegin != null || _voiceSessionId != null) {
+      throw StateError('A voice session is already active.');
+    }
+    final pending = Completer<int>();
+    _voiceBegin = pending;
+    try {
+      await send(RemoteKey.search);
+      final sessionId = await pending.future.timeout(timeout);
+      _voiceSessionId = sessionId;
+      _voiceBuffer.clear();
+      _writeMessage(GoogleTvProtocol.encodeVoiceBegin(sessionId));
+      return sessionId;
+    } on TimeoutException {
+      throw TimeoutException(
+        'The TV did not open a voice session.',
+        timeout,
+      );
+    } finally {
+      if (identical(_voiceBegin, pending)) _voiceBegin = null;
+    }
+  }
+
+  /// Buffers captured PCM (16-bit, 8 kHz, mono) and sends protocol-sized chunks.
+  Future<void> sendVoiceChunk(Uint8List pcm) async {
+    final sessionId = _voiceSessionId;
+    if (sessionId == null) return;
+    _voiceBuffer.add(pcm);
+    if (_voiceBuffer.length < GoogleTvProtocol.voiceMinChunkSize) return;
+
+    final bytes = _voiceBuffer.takeBytes();
+    var offset = 0;
+    while (bytes.length - offset >= GoogleTvProtocol.voiceMinChunkSize) {
+      final remaining = bytes.length - offset;
+      final take = remaining > GoogleTvProtocol.voiceChunkSize
+          ? GoogleTvProtocol.voiceChunkSize
+          : remaining;
+      final piece = Uint8List.sublistView(bytes, offset, offset + take);
+      await _sendVoiceSamples(sessionId, piece);
+      offset += take;
+    }
+    if (offset < bytes.length) {
+      _voiceBuffer.add(bytes.sublist(offset));
+    }
+  }
+
+  Future<void> endVoice() async {
+    final sessionId = _voiceSessionId;
+    if (sessionId == null) return;
+    _voiceSessionId = null;
+    try {
+      if (_voiceBuffer.isNotEmpty) {
+        final remaining = _voiceBuffer.takeBytes();
+        final padded = Uint8List(
+          remaining.length < GoogleTvProtocol.voiceMinChunkSize
+              ? GoogleTvProtocol.voiceMinChunkSize
+              : remaining.length,
+        )..setRange(0, remaining.length, remaining);
+        await _sendVoiceSamples(sessionId, padded);
+      }
+      final socket = _socket;
+      if (socket != null) {
+        socket.add(
+          GoogleTvProtocol.frame(GoogleTvProtocol.encodeVoiceEnd(sessionId)),
+        );
+        await socket.flush();
+      }
+    } catch (_) {
+      // The connection may already be gone when stopping capture.
+    } finally {
+      _voiceBuffer.clear();
+    }
+  }
+
+  Future<void> _sendVoiceSamples(int sessionId, Uint8List samples) async {
+    final socket = _socket;
+    if (socket == null) {
+      throw StateError('Connect and pair with a TV before sending commands.');
+    }
+    for (var offset = 0;
+        offset < samples.length;
+        offset += GoogleTvProtocol.voiceChunkSize) {
+      final end = offset + GoogleTvProtocol.voiceChunkSize;
+      var piece = Uint8List.sublistView(
+        samples,
+        offset,
+        end < samples.length ? end : samples.length,
+      );
+      if (piece.length < GoogleTvProtocol.voiceMinChunkSize) {
+        final padded = Uint8List(GoogleTvProtocol.voiceMinChunkSize)
+          ..setRange(0, piece.length, piece);
+        piece = padded;
+      }
+      socket.add(
+        GoogleTvProtocol.frame(
+          GoogleTvProtocol.encodeVoicePayload(sessionId, piece),
+        ),
+      );
+    }
     await socket.flush();
   }
 
   Future<void> disconnect() async {
+    if (_voiceSessionId != null) await endVoice();
+    final pending = _voiceBegin;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(StateError('Disconnected.'));
+    }
+    _voiceBegin = null;
+    _voiceSessionId = null;
+    _voiceBuffer.clear();
+    final frames = _framesSub;
+    _framesSub = null;
+    await frames?.cancel();
     final socket = _socket;
     _socket = null;
     await socket?.close();
