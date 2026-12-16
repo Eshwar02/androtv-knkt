@@ -142,126 +142,149 @@ class _SplashScreenState extends State<SplashScreen>
     );
     return Scaffold(
       backgroundColor: palette.background,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final height = constraints.maxHeight;
-            final textScale = MediaQuery.textScalerOf(
-              context,
-            ).scale(1.0).clamp(1.0, 2.0);
-            final bottomArea =
-                ((height * 0.2).clamp(112.0, 148.0) * textScale).clamp(
-                  108.0,
-                  height * 0.45,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _progress,
+              builder: (_, __) => CustomPaint(
+                painter: _ScreenSweepPainter(_progress.value, palette),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final height = constraints.maxHeight;
+                final textScale = MediaQuery.textScalerOf(
+                  context,
+                ).scale(1.0).clamp(1.0, 2.0);
+                final bottomArea =
+                    ((height * 0.2).clamp(112.0, 148.0) * textScale).clamp(
+                      108.0,
+                      height * 0.45,
+                    );
+                final remoteHeight = math.min(
+                  300.0,
+                  math.max(96.0, height - bottomArea - 24.0),
                 );
-            final remoteHeight = math.min(
-              300.0,
-              math.max(96.0, height - bottomArea - 24.0),
-            );
-            final remoteWidth = remoteHeight * 0.4;
-            final scale = remoteHeight / 300.0;
+                final remoteWidth = remoteHeight * 0.4;
+                final scale = remoteHeight / 300.0;
 
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragUpdate: _onDragUpdate,
-              onVerticalDragEnd: _onDragEnd,
-              child: Column(
-                children: [
-                  Expanded(
-                    child: Center(
-                      child: Semantics(
-                        label: 'TV remote',
-                        image: true,
-                        child: ExcludeSemantics(
-                          child: AnimatedBuilder(
-                            animation: Listenable.merge([_progress, _led]),
-                            builder: (_, __) {
-                              final progress = _progress.value;
-                              return Transform.translate(
-                                offset: Offset(0, -progress * 36 * scale),
-                                child: Transform.scale(
-                                  scale: 1 + 0.05 * progress,
-                                  child: SizedBox(
-                                    width: remoteWidth,
-                                    height: remoteHeight,
-                                    child: CustomPaint(
-                                      painter: _RemotePainter(
-                                        progress,
-                                        _led.value,
-                                        palette,
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragUpdate: _onDragUpdate,
+                  onVerticalDragEnd: _onDragEnd,
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Center(
+                          child: Semantics(
+                            label: 'TV remote',
+                            image: true,
+                            child: ExcludeSemantics(
+                              child: AnimatedBuilder(
+                                animation: Listenable.merge([_progress, _led]),
+                                builder: (_, __) {
+                                  final progress = _progress.value;
+                                  return Transform.translate(
+                                    offset: Offset(
+                                      0,
+                                      -progress * 36 * scale,
+                                    ),
+                                    child: Transform.scale(
+                                      scale: 1 + 0.05 * progress,
+                                      child: SizedBox(
+                                        width: remoteWidth,
+                                        height: remoteHeight,
+                                        child: CustomPaint(
+                                          painter: _RemotePainter(
+                                            _led.value,
+                                            palette,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ),
-                              );
-                            },
+                                  );
+                                },
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                  SizedBox(
-                    height: bottomArea,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (_reduceMotion)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Text(
-                              'Swipe up or tap to open the remote',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: palette.foreground),
-                            ),
-                          )
-                        else
-                          AnimatedBuilder(
-                            animation: Listenable.merge([_hint, _progress]),
-                            builder: (_, __) {
-                              final wave =
-                                  1 - (2 * _hint.value - 1).abs();
-                              final fade = (1 - _progress.value * 3).clamp(
-                                0.0,
-                                1.0,
-                              );
-                              return Opacity(
-                                opacity: 0.85 * fade,
-                                child: Transform.translate(
-                                  offset: Offset(0, -10 * wave),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.keyboard_arrow_up,
-                                        color: palette.foreground,
-                                      ),
-                                      Text(
-                                        'Swipe up',
-                                        style: TextStyle(
-                                          color: palette.foreground,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                      SizedBox(
+                        height: bottomArea,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (_reduceMotion)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
                                 ),
-                              );
-                            },
-                          ),
-                        TextButton(
-                          onPressed: _busy ? null : () => unawaited(_powerOn()),
-                          style: TextButton.styleFrom(
-                            foregroundColor: theme.colorScheme.primary,
-                          ),
-                          child: const Text('Tap to open remote'),
+                                child: Text(
+                                  'Swipe up or tap to open the remote',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: palette.foreground),
+                                ),
+                              )
+                            else
+                              AnimatedBuilder(
+                                animation: Listenable.merge([
+                                  _hint,
+                                  _progress,
+                                ]),
+                                builder: (_, __) {
+                                  final wave =
+                                      1 - (2 * _hint.value - 1).abs();
+                                  final fade =
+                                      (1 - _progress.value * 3).clamp(
+                                        0.0,
+                                        1.0,
+                                      );
+                                  return Opacity(
+                                    opacity: 0.85 * fade,
+                                    child: Transform.translate(
+                                      offset: Offset(0, -10 * wave),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.keyboard_arrow_up,
+                                            color: palette.foreground,
+                                          ),
+                                          Text(
+                                            'Swipe up',
+                                            style: TextStyle(
+                                              color: palette.foreground,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => unawaited(_powerOn()),
+                              style: TextButton.styleFrom(
+                                foregroundColor: theme.colorScheme.primary,
+                              ),
+                              child: const Text('Tap to open remote'),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            );
-          },
-        ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -338,10 +361,55 @@ class _SplashPalette {
   final bool highContrast;
 }
 
-class _RemotePainter extends CustomPainter {
-  _RemotePainter(this.progress, this.led, this.palette);
+/// Full-screen version of the remote splash gradient sweep.
+///
+/// Uses the exact same gradient stops, alpha values, band proportion and
+/// bottom-to-top travel as the original remote-only sweep, scaled precisely
+/// to the whole screen and clipped to its bounds.
+class _ScreenSweepPainter extends CustomPainter {
+  _ScreenSweepPainter(this.progress, this.palette);
 
-  final double progress; // gradient sweep position, 0 → 1
+  final double progress;
+  final _SplashPalette palette;
+
+  /// Same band-to-device ratio as the original 110 / 300 remote sweep.
+  static const _bandRatio = 110.0 / 300.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0 || size.isEmpty) return;
+    final p = progress.clamp(0.0, 1.0);
+    final bandHeight = size.height * _bandRatio;
+    final top = size.height - p * (size.height + bandHeight);
+    final rect = Rect.fromLTWH(0, top, size.width, bandHeight);
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            palette.sweepRed.withValues(alpha: 0),
+            palette.sweepRed.withValues(alpha: 0.6),
+            palette.sweepGreen.withValues(alpha: 0.6),
+            palette.sweepGreen.withValues(alpha: 0),
+          ],
+        ).createShader(rect),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_ScreenSweepPainter old) =>
+      old.progress != progress || old.palette != palette;
+}
+
+class _RemotePainter extends CustomPainter {
+  _RemotePainter(this.led, this.palette);
+
   final double led; // LED power-on, 0 → 1
   final _SplashPalette palette;
 
@@ -416,30 +484,6 @@ class _RemotePainter extends CustomPainter {
       ),
       btn,
     );
-
-    // Gradient sweep: bottom → top, clipped to the body
-    if (progress > 0) {
-      const bandH = 110.0;
-      final top = _height - progress * (_height + bandH);
-      final rect = Rect.fromLTWH(0, top, _width, bandH);
-      c.save();
-      c.clipRRect(body);
-      c.drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              palette.sweepRed.withValues(alpha: 0),
-              palette.sweepRed.withValues(alpha: 0.6),
-              palette.sweepGreen.withValues(alpha: 0.6),
-              palette.sweepGreen.withValues(alpha: 0),
-            ],
-          ).createShader(rect),
-      );
-      c.restore();
-    }
     c.restore();
   }
 
@@ -463,7 +507,5 @@ class _RemotePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RemotePainter old) =>
-      old.progress != progress ||
-      old.led != led ||
-      old.palette != palette;
+      old.led != led || old.palette != palette;
 }
