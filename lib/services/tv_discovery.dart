@@ -42,17 +42,13 @@ class TvDiscovery {
             .timeout(const Duration(seconds: 2), onTimeout: () => []);
 
         for (final service in services) {
-          final addresses = await client
-              .lookup<IPAddressResourceRecord>(
-                ResourceRecordQuery.addressIPv4(service.target),
-              )
-              .toList()
-              .timeout(const Duration(seconds: 2), onTimeout: () => []);
-
+          final addresses = await _resolveAddresses(client, service.target);
+          final baseName = _serviceName(serviceName);
           for (final address in addresses) {
             final device = TvDevice(
-              name: serviceName.replaceAll('.$_serviceType', ''),
-              host: address.address.address,
+              name: baseName,
+              serviceName: baseName,
+              host: address.address,
               port: service.port,
             );
             devices[device.id] = device;
@@ -68,5 +64,53 @@ class TvDiscovery {
         await _networkChannel.invokeMethod<void>('releaseMulticastLock');
       }
     }
+  }
+
+  static Future<List<InternetAddress>> _resolveAddresses(
+    MDnsClient client,
+    String target,
+  ) async {
+    final addresses = <InternetAddress>[];
+    try {
+      final ipv4 = await client
+          .lookup<IPAddressResourceRecord>(
+            ResourceRecordQuery.addressIPv4(target),
+          )
+          .toList()
+          .timeout(const Duration(seconds: 2), onTimeout: () => []);
+      addresses.addAll(ipv4.map((record) => record.address));
+    } catch (_) {
+      // Fall through to IPv6 lookup below.
+    }
+    if (addresses.isEmpty) {
+      try {
+        final ipv6 = await client
+            .lookup<IPAddressResourceRecord>(
+              ResourceRecordQuery.addressIPv6(target),
+            )
+            .toList()
+            .timeout(const Duration(seconds: 2), onTimeout: () => []);
+        addresses.addAll(
+          ipv6
+              .map((record) => record.address)
+              .where((address) => !address.isLoopback && !address.isLinkLocal),
+        );
+      } catch (_) {
+        // No usable address records.
+      }
+    }
+    return addresses;
+  }
+
+  static String _serviceName(String domainName) {
+    var name = domainName;
+    while (name.endsWith('.')) {
+      name = name.substring(0, name.length - 1);
+    }
+    final suffix = '.$_serviceType';
+    if (name.toLowerCase().endsWith(suffix.toLowerCase())) {
+      name = name.substring(0, name.length - suffix.length);
+    }
+    return name;
   }
 }
