@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/google_tv_protocol.dart';
+import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
 import 'flick_detector.dart';
 import 'gyro_pointer.dart';
@@ -66,7 +66,7 @@ class _PresenterPadState extends State<PresenterPad> {
 
   void _emit(RemoteKey key) {
     widget.onKey(key);
-    HapticFeedback.selectionClick();
+    Haptics.tap();
   }
 
   void _onPointerDown(PointerDownEvent event) {

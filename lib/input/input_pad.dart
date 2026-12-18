@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/google_tv_protocol.dart';
+import '../ui/haptics.dart';
 import 'gyro_pointer.dart';
 import 'motion_mapper.dart';
 
@@ -73,7 +73,7 @@ class _InputPadState extends State<InputPad> {
 
   void _emit(RemoteKey key) {
     widget.onKey(key);
-    HapticFeedback.selectionClick();
+    Haptics.tap();
   }
 
   void _onPointerDown(PointerDownEvent event) {
@@ -166,9 +166,7 @@ class _InputPadState extends State<InputPad> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  airMouseActive
-                      ? Icons.screen_rotation
-                      : Icons.touch_app,
+                  airMouseActive ? Icons.screen_rotation : Icons.touch_app,
                   size: 40,
                   color: colorScheme.primary,
                 ),

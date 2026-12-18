@@ -19,6 +19,7 @@ class CastStatus {
     this.currentTime = Duration.zero,
     this.duration = Duration.zero,
     this.volume = 1.0,
+    this.muted = false,
     this.error,
   });
 
@@ -32,6 +33,7 @@ class CastStatus {
   final Duration currentTime;
   final Duration duration;
   final double volume;
+  final bool muted;
   final String? error;
 
   bool get hasMedia =>
@@ -50,6 +52,7 @@ class CastStatus {
     Duration? currentTime,
     Duration? duration,
     double? volume,
+    bool? muted,
     String? error,
     bool clearError = false,
   }) {
@@ -61,12 +64,13 @@ class CastStatus {
       title: clearMedia ? null : (title ?? this.title),
       contentId: clearMedia ? null : (contentId ?? this.contentId),
       contentType: clearMedia ? null : (contentType ?? this.contentType),
-      playbackState:
-          playbackState ??
+      playbackState: playbackState ??
           (clearMedia ? CastPlaybackState.idle : this.playbackState),
-      currentTime: clearMedia ? Duration.zero : (currentTime ?? this.currentTime),
+      currentTime:
+          clearMedia ? Duration.zero : (currentTime ?? this.currentTime),
       duration: clearMedia ? Duration.zero : (duration ?? this.duration),
       volume: volume ?? this.volume,
+      muted: clearMedia ? false : (muted ?? this.muted),
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -255,19 +259,27 @@ class CastClient {
     _emitStatus();
   }
 
-  Future<void> setVolume(double level) async {
+  Future<void> setVolume(double level, {bool? muted}) async {
     final clamped = level.clamp(0.0, 1.0).toDouble();
+    final volume = <String, dynamic>{'level': clamped};
+    if (muted != null) volume['muted'] = muted;
     final response = await _request(
       'receiver-0',
       CastProtocol.receiverNamespace,
       {
         'type': 'SET_VOLUME',
-        'volume': {'level': clamped},
+        'volume': volume,
       },
     );
     _throwIfCastError(response, 'Could not change Cast volume');
-    _status = _status.copyWith(volume: clamped);
+    _status = _status.copyWith(volume: clamped, muted: muted);
     _emitStatus();
+  }
+
+  Future<void> toggleMute() async {
+    final nextMuted = !_status.muted;
+    final level = nextMuted && _status.volume <= 0.01 ? 0.5 : _status.volume;
+    await setVolume(level, muted: nextMuted);
   }
 
   /// Stops the media and closes the cast receiver session if one was launched.
@@ -292,11 +304,7 @@ class CastClient {
   Future<void> disconnect() async {
     _heartbeat?.cancel();
     _heartbeat = null;
-    final subscription = _subscription;
-    _subscription = null;
-    await subscription?.cancel();
     final socket = _socket;
-    _socket = null;
     if (socket != null) {
       try {
         _sendJson('receiver-0', CastProtocol.connectionNamespace, {
@@ -305,6 +313,12 @@ class CastClient {
       } catch (_) {
         // Socket may already be closed.
       }
+    }
+    final subscription = _subscription;
+    _subscription = null;
+    await subscription?.cancel();
+    _socket = null;
+    if (socket != null) {
       try {
         await socket.close();
       } catch (_) {
@@ -398,7 +412,8 @@ class CastClient {
     }
   }
 
-  void _sendJson(String destination, String namespace, Map<String, dynamic> payload) {
+  void _sendJson(
+      String destination, String namespace, Map<String, dynamic> payload) {
     final socket = _socket;
     if (socket == null) throw const CastException('Not connected to Cast.');
     socket.add(
@@ -464,21 +479,25 @@ class CastClient {
             app['displayName'] == 'Default Media Receiver') {
           sessionId = app['sessionId']?.toString() ?? sessionId;
           transport =
-              (app['transportId'] ?? app['sessionId'])?.toString() ??
-              transport;
+              (app['transportId'] ?? app['sessionId'])?.toString() ?? transport;
         }
       }
     }
     if (sessionId != null) _receiverSessionId = sessionId;
     final volume = map['volume'];
     double? level;
-    if (volume is Map && volume['level'] is num) {
-      level = (volume['level'] as num).toDouble().clamp(0.0, 1.0);
+    bool? muted;
+    if (volume is Map) {
+      if (volume['level'] is num) {
+        level = (volume['level'] as num).toDouble().clamp(0.0, 1.0);
+      }
+      if (volume['muted'] is bool) muted = volume['muted'] as bool;
     }
     _status = _status.copyWith(
       transportId: transport,
       clearTransport: transport == null,
       volume: level,
+      muted: muted,
       connected: true,
     );
     _emitStatus();

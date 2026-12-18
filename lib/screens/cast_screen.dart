@@ -9,6 +9,10 @@ import '../services/cast_client.dart';
 import '../services/cast_controller.dart';
 import '../services/cast_discovery.dart';
 import '../services/cast_media_picker.dart';
+import '../services/google_tv_remote_client.dart';
+import '../services/tv_name_store.dart';
+import '../ui/haptics.dart';
+import 'cast_player_screen.dart';
 
 class _CastTarget {
   const _CastTarget({
@@ -29,11 +33,13 @@ class _CastTarget {
 class CastScreen extends StatefulWidget {
   const CastScreen({
     required this.controller,
+    this.remote,
     this.connectedDevice,
     super.key,
   });
 
   final CastController controller;
+  final GoogleTvRemoteClient? remote;
   final TvDevice? connectedDevice;
 
   @override
@@ -90,23 +96,34 @@ class _CastScreenState extends State<CastScreen> {
         scanDuration: const Duration(seconds: 3),
       );
       if (!mounted) return;
+      final resolvedNames = <String, String>{
+        for (final device in found)
+          device.host: await TvNameStore.resolveName(
+            device.host,
+            device.name,
+          ),
+      };
+      if (!mounted) return;
       setState(() {
         for (final device in found) {
-          final index = _targets.indexWhere((target) => target.host == device.host);
+          final index = _targets.indexWhere(
+            (target) => target.host == device.host,
+          );
           final port = device.port == 0 ? CastClient.defaultPort : device.port;
+          final displayName = resolvedNames[device.host] ?? device.name;
           if (index >= 0) {
             final current = _targets[index];
             _targets[index] = _CastTarget(
               name: current.isConnected
-                  ? '${device.name} · connected TV'
-                  : device.name,
+                  ? '$displayName · connected TV'
+                  : displayName,
               host: current.host,
               port: current.isConnected ? current.port : port,
               isConnected: current.isConnected,
             );
           } else {
             final target = _CastTarget(
-              name: device.name,
+              name: displayName,
               host: device.host,
               port: port,
             );
@@ -129,6 +146,19 @@ class _CastScreenState extends State<CastScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _openPlayer(String targetName) {
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => CastPlayerScreen(
+          controller: widget.controller,
+          remote: widget.remote,
+          targetName: targetName,
+        ),
+      ),
+    );
   }
 
   Future<void> _castUrl() async {
@@ -154,6 +184,7 @@ class _CastScreenState extends State<CastScreen> {
           _dragVolume = null;
         });
         _showMessage('Casting to ${target.name}.');
+        _openPlayer(target.name);
       }
     } catch (error) {
       _showMessage('Could not cast: $error');
@@ -184,6 +215,7 @@ class _CastScreenState extends State<CastScreen> {
           _dragVolume = null;
         });
         _showMessage('Casting ${picked.name} to ${target.name}.');
+        _openPlayer(target.name);
       }
     } catch (error) {
       _showMessage('Could not cast file: $error');
@@ -278,7 +310,12 @@ class _CastScreenState extends State<CastScreen> {
                   ),
                 ),
                 TextButton.icon(
-                  onPressed: _discovering ? null : _discover,
+                  onPressed: _discovering
+                      ? null
+                      : () {
+                          Haptics.tap();
+                          unawaited(_discover());
+                        },
                   icon: _discovering
                       ? const SizedBox.square(
                           dimension: 16,
@@ -318,6 +355,7 @@ class _CastScreenState extends State<CastScreen> {
                       ),
                       selected: target.key == _selectedKey,
                       onSelected: (_) {
+                        Haptics.tap();
                         setState(() => _selectedKey = target.key);
                       },
                     ),
@@ -346,7 +384,9 @@ class _CastScreenState extends State<CastScreen> {
               textInputAction: TextInputAction.go,
               autocorrect: false,
               onSubmitted: (_) {
-                if (!busy) unawaited(_castUrl());
+                if (busy) return;
+                Haptics.tap();
+                unawaited(_castUrl());
               },
               decoration: const InputDecoration(
                 labelText: 'Direct media URL',
@@ -357,16 +397,29 @@ class _CastScreenState extends State<CastScreen> {
             ),
             const SizedBox(height: 10),
             FilledButton.icon(
-              onPressed: busy ? null : () => unawaited(_castUrl()),
+              onPressed: busy
+                  ? null
+                  : () {
+                      Haptics.tap();
+                      unawaited(_castUrl());
+                    },
               icon: const Icon(Icons.cast),
-              label: Text(widget.controller.busy ? 'Starting cast…' : 'Cast URL'),
+              label:
+                  Text(widget.controller.busy ? 'Starting cast…' : 'Cast URL'),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: busy ? null : () => unawaited(_pickAndCast()),
+              onPressed: busy
+                  ? null
+                  : () {
+                      Haptics.tap();
+                      unawaited(_pickAndCast());
+                    },
               icon: const Icon(Icons.folder_open),
               label: Text(
-                _picking ? 'Reading selected media…' : 'Choose media from phone',
+                _picking
+                    ? 'Reading selected media…'
+                    : 'Choose media from phone',
               ),
             ),
             const SizedBox(height: 8),
@@ -390,10 +443,10 @@ class _CastScreenState extends State<CastScreen> {
     final title = status.title?.isNotEmpty == true
         ? status.title!
         : controller.isServingLocalFile
-        ? (controller.localMediaName ?? 'Local media')
-        : busy
-        ? 'Starting cast…'
-        : 'Connected to Cast';
+            ? (controller.localMediaName ?? 'Local media')
+            : busy
+                ? 'Starting cast…'
+                : 'Connected to Cast';
     final stateLabel = busy
         ? 'Please wait…'
         : switch (status.playbackState) {
@@ -465,6 +518,7 @@ class _CastScreenState extends State<CastScreen> {
                 onChangeEnd: busy
                     ? null
                     : (value) {
+                        Haptics.tap();
                         setState(() => _dragSeconds = null);
                         unawaited(_seek(value));
                       },
@@ -493,7 +547,10 @@ class _CastScreenState extends State<CastScreen> {
                       : 'Play',
                   onPressed: busy || !status.hasMedia
                       ? null
-                      : () => unawaited(_togglePlayback()),
+                      : () {
+                          Haptics.tap();
+                          unawaited(_togglePlayback());
+                        },
                   icon: Icon(
                     status.playbackState == CastPlaybackState.playing
                         ? Icons.pause
@@ -502,7 +559,12 @@ class _CastScreenState extends State<CastScreen> {
                 ),
                 const SizedBox(width: 12),
                 FilledButton.tonalIcon(
-                  onPressed: busy ? null : () => unawaited(_stopCasting()),
+                  onPressed: busy
+                      ? null
+                      : () {
+                          Haptics.tap();
+                          unawaited(_stopCasting());
+                        },
                   icon: const Icon(Icons.stop),
                   label: const Text('Stop cast'),
                 ),
@@ -511,7 +573,8 @@ class _CastScreenState extends State<CastScreen> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Icon(Icons.volume_down, color: theme.colorScheme.onSurfaceVariant),
+                Icon(Icons.volume_down,
+                    color: theme.colorScheme.onSurfaceVariant),
                 Expanded(
                   child: Slider(
                     value: volume.clamp(0.0, 1.0),
@@ -521,13 +584,24 @@ class _CastScreenState extends State<CastScreen> {
                     onChangeEnd: busy
                         ? null
                         : (value) {
+                            Haptics.tap();
                             setState(() => _dragVolume = null);
                             unawaited(controller.setVolume(value));
                           },
                   ),
                 ),
-                Icon(Icons.volume_up, color: theme.colorScheme.onSurfaceVariant),
+                Icon(Icons.volume_up,
+                    color: theme.colorScheme.onSurfaceVariant),
               ],
+            ),
+            const SizedBox(height: 4),
+            OutlinedButton.icon(
+              onPressed: () {
+                Haptics.tap();
+                _openPlayer(_selectedTarget?.name ?? 'TV');
+              },
+              icon: const Icon(Icons.open_in_full_rounded),
+              label: const Text('Open full-screen controls'),
             ),
             if (error != null)
               Padding(

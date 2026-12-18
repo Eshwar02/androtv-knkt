@@ -8,20 +8,20 @@ import 'cast_media_server.dart';
 
 /// Keeps the Cast connection and local media server alive while the app is open.
 class CastController extends ChangeNotifier {
-  final CastClient _client = CastClient();
+  CastController({CastClient? client}) : _client = client ?? CastClient() {
+    _statusSubscription = _client.statusStream.listen((status) {
+      if (status.error != null) _lastError = status.error;
+      notifyListeners();
+    });
+  }
+
+  final CastClient _client;
   final CastMediaServer _server = CastMediaServer();
   StreamSubscription<CastStatus>? _statusSubscription;
   String? _targetKey;
   String? _localMediaName;
   String? _lastError;
   bool _busy = false;
-
-  CastController() {
-    _statusSubscription = _client.statusStream.listen((status) {
-      if (status.error != null) _lastError = status.error;
-      notifyListeners();
-    });
-  }
 
   CastStatus get status => _client.status;
   bool get isConnected => _client.isConnected;
@@ -78,8 +78,7 @@ class CastController extends ChangeNotifier {
     await _runBusy(() async {
       await _ensureConnected(host, port);
       final localHost = await localAddressForHost(host);
-      final effectiveMime =
-          mimeType.trim().isEmpty ||
+      final effectiveMime = mimeType.trim().isEmpty ||
               mimeType == 'application/octet-stream' ||
               !mimeType.contains('/')
           ? inferMediaContentType(name)
@@ -113,21 +112,52 @@ class CastController extends ChangeNotifier {
     await _runBusy(() => _client.seek(position));
   }
 
-  Future<void> setVolume(double level) async {
+  Future<void> seekBy(Duration offset) async {
+    final current = _client.status;
+    if (!current.hasMedia) {
+      throw const CastException('Nothing is playing on the TV.');
+    }
+    var target = current.currentTime + offset;
+    if (target < Duration.zero) target = Duration.zero;
+    if (current.duration > Duration.zero && target > current.duration) {
+      target = current.duration;
+    }
+    await seek(target);
+  }
+
+  Future<void> stopPlayback() async {
+    await _runBusy(_client.stopMedia);
+  }
+
+  Future<void> setVolume(double level, {bool? muted}) async {
     try {
-      await _client.setVolume(level);
+      await _client.setVolume(level, muted: muted);
     } catch (error) {
       _lastError = '$error';
       notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> toggleMute() async {
+    try {
+      await _client.toggleMute();
+    } catch (error) {
+      _lastError = '$error';
+      notifyListeners();
+      rethrow;
     }
   }
 
   Future<void> stopCasting() async {
     await _runBusy(() async {
-      await _client.stopCasting();
-      await _server.stop();
-      _localMediaName = null;
-      _targetKey = null;
+      try {
+        await _client.stopCasting();
+      } finally {
+        await _server.stop();
+        _localMediaName = null;
+        _targetKey = null;
+      }
     });
   }
 

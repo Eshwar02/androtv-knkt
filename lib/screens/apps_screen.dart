@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../data/tv_apps.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
+import '../ui/haptics.dart';
 
 class AppsScreen extends StatefulWidget {
   const AppsScreen({required this.remote, super.key});
@@ -45,11 +45,11 @@ class _AppsScreenState extends State<AppsScreen> {
   }
 
   Future<void> _launch(TvApp app) async {
+    Haptics.tap();
     if (!widget.remote.isConnected) {
       _showMessage('Connect to your TV before opening apps.');
       return;
     }
-    HapticFeedback.selectionClick();
     try {
       await widget.remote.launchApp(app.target);
       if (mounted) _showMessage('Opening ${app.name} on the TV…');
@@ -59,11 +59,11 @@ class _AppsScreenState extends State<AppsScreen> {
   }
 
   Future<void> _openAllApps() async {
+    Haptics.tap();
     if (!widget.remote.isConnected) {
       _showMessage('Connect to your TV before opening apps.');
       return;
     }
-    HapticFeedback.selectionClick();
     try {
       await widget.remote.send(RemoteKey.allApps);
     } catch (error) {

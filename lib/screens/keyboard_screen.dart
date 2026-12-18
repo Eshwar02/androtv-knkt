@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
+import '../ui/haptics.dart';
 
 /// Sends phone keyboard edits to the TV's focused text field using IME batch
 /// edits and key events for deletions/Enter.
@@ -85,14 +86,17 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
   }
 
   void _sendEnter() {
+    Haptics.tap();
     _enqueue(() => widget.remote.send(RemoteKey.enter));
   }
 
   void _sendBackspace() {
+    Haptics.tap();
     _enqueue(() => widget.remote.send(RemoteKey.delete));
   }
 
   void _clearPhoneText() {
+    Haptics.tap();
     if (_lastText.isEmpty) return;
     final count = _lastText.length;
     _controller.clear();
