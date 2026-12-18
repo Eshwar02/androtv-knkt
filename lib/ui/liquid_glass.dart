@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'haptics.dart';
+
 /// Marks the app's high-contrast mode and lets glass surfaces fall back to
 /// crisp, solid, strongly bordered controls for accessibility.
 @immutable
@@ -115,11 +117,11 @@ class LiquidGlassPalette {
         orange: Color(0xFFFF9B4D),
         orangeDeep: Color(0xFFEA580C),
         orangeGlow: Color(0xFFFF7A2F),
-        glassTop: Color(0x38FFFFFF),
-        glassBottom: Color(0x8A3B1C6B),
-        border: Color(0x59FFFFFF),
-        borderSoft: Color(0x40C4A3FF),
-        shadow: Color(0xA605010F),
+        glassTop: Color(0xFF353538),
+        glassBottom: Color(0xFF252527),
+        border: Color(0x1AFFFFFF),
+        borderSoft: Color(0x26FFFFFF),
+        shadow: Color(0xA6000000),
         hcNeutralFill: Colors.black,
         hcAccentFill: Colors.yellow,
         hcBorder: Colors.white,
@@ -139,11 +141,11 @@ class LiquidGlassPalette {
       orange: Color(0xFFFF9A4A),
       orangeDeep: Color(0xFFEA580C),
       orangeGlow: Color(0xFFFF8A3D),
-      glassTop: Color(0xCCFFFFFF),
-      glassBottom: Color(0x99EADDFF),
-      border: Color(0xE6FFFFFF),
-      borderSoft: Color(0x387C3AED),
-      shadow: Color(0x335B21B6),
+      glassTop: Color(0xFFFFFFFF),
+      glassBottom: Color(0xFFF2F2F5),
+      border: Color(0x12000000),
+      borderSoft: Color(0x1A000000),
+      shadow: Color(0x26000000),
       hcNeutralFill: Colors.white,
       hcAccentFill: Colors.black,
       hcBorder: Colors.black,
@@ -162,8 +164,8 @@ class LiquidGlassPalette {
   }
 }
 
-/// Static low-cost background: deep purple + warm orange glows with no runtime
-/// blur filters, so it stays smooth on low-end phones.
+/// Solid, battery-friendly background: pure black in dark mode and pure white
+/// in light mode, with no runtime blur filters or gradients.
 class LiquidGlassBackground extends StatelessWidget {
   const LiquidGlassBackground({required this.child, super.key});
 
@@ -171,64 +173,10 @@ class LiquidGlassBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = LiquidGlassPalette.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    if (palette.highContrast) {
-      return ColoredBox(color: scheme.surface, child: child);
-    }
-    final colors = palette.dark
-        ? const [Color(0xFF120822), Color(0xFF241046), Color(0xFF3A1437)]
-        : const [Color(0xFFF8F3FF), Color(0xFFF1E4FF), Color(0xFFFFF0E4)];
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        RepaintBoundary(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: colors,
-                    stops: const [0, 0.55, 1],
-                  ),
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(-1.05, -1.0),
-                    radius: 1.25,
-                    colors: [
-                      palette.purpleGlow.withValues(
-                        alpha: palette.dark ? 0.30 : 0.16,
-                      ),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(1.05, 0.95),
-                    radius: 1.2,
-                    colors: [
-                      palette.orangeGlow.withValues(
-                        alpha: palette.dark ? 0.22 : 0.14,
-                      ),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        child,
-      ],
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ColoredBox(
+      color: dark ? Colors.black : Colors.white,
+      child: child,
     );
   }
 }
@@ -313,7 +261,7 @@ class GlassSurface extends StatelessWidget {
           offset: const Offset(0, 8),
           spreadRadius: -6,
         ),
-      if (!pressed)
+      if (accent != null && !pressed)
         BoxShadow(
           color: glow.withValues(alpha: palette.dark ? 0.26 : 0.18),
           blurRadius: 20,
@@ -322,7 +270,7 @@ class GlassSurface extends StatelessWidget {
         ),
       if (pressed)
         BoxShadow(
-          color: glow.withValues(alpha: 0.18),
+          color: glow.withValues(alpha: accent != null ? 0.18 : 0.10),
           blurRadius: 10,
           spreadRadius: -4,
         ),
@@ -439,6 +387,13 @@ class _GlassButtonState extends State<GlassButton> {
     setState(() => _pressed = value);
   }
 
+  void _handleTap() {
+    final callback = widget.onPressed;
+    if (callback == null) return;
+    Haptics.tap();
+    callback();
+  }
+
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onPressed != null;
@@ -471,7 +426,7 @@ class _GlassButtonState extends State<GlassButton> {
       label: widget.semanticLabel ?? tooltip,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: enabled ? widget.onPressed : null,
+        onTap: enabled ? _handleTap : null,
         onTapDown: enabled ? (_) => _setPressed(true) : null,
         onTapUp: enabled ? (_) => _setPressed(false) : null,
         onTapCancel: enabled ? () => _setPressed(false) : null,
