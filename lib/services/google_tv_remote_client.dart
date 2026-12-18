@@ -17,13 +17,35 @@ class PairingRequiredException implements Exception {
   String toString() => 'This TV must be paired before it can be controlled.';
 }
 
+enum RemoteConnectionState { disconnected, connecting, connected }
+
+class RemoteConnectionException implements Exception {
+  const RemoteConnectionException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class GoogleTvRemoteClient {
   GoogleTvRemoteClient({FlutterSecureStorage? storage})
       : _storage = storage ?? const FlutterSecureStorage();
 
+  static const _remotePort = 6466;
+  static const _pairingPort = 6467;
+  static const _connectTimeout = Duration(seconds: 5);
+  static const _flushTimeout = Duration(seconds: 4);
+  static const _staleAfter = Duration(seconds: 20);
+
   final FlutterSecureStorage _storage;
   SecureSocket? _socket;
   StreamSubscription<Uint8List>? _framesSub;
+  TvDevice? _device;
+  Future<void>? _connecting;
+  bool _closed = false;
+  DateTime _lastInboundAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Object? _lastConnectionFailure;
   int _activeFeatures = GoogleTvProtocol.activeFeatures;
   Completer<void>? _configured;
   Completer<int>? _voiceBegin;
@@ -36,10 +58,41 @@ class GoogleTvRemoteClient {
   String? _pairingServerCertificate;
   final StreamController<IncomingTvMessage> _incomingController =
       StreamController<IncomingTvMessage>.broadcast();
+  final StreamController<RemoteConnectionState> _connectionController =
+      StreamController<RemoteConnectionState>.broadcast();
+  RemoteConnectionState _connectionState = RemoteConnectionState.disconnected;
+  String? _lastError;
   int _imeCounter = 0;
   int _imeFieldCounter = 0;
 
   bool get isConnected => _socket != null;
+  RemoteConnectionState get connectionState => _connectionState;
+  Stream<RemoteConnectionState> get connectionStream =>
+      _connectionController.stream;
+  String? get lastConnectionError => _lastError;
+  Object? get lastConnectionFailure => _lastConnectionFailure;
+  TvDevice? get device => _device;
+  bool get canReconnect => _device != null && !_closed;
+
+  /// mDNS can advertise the pairing port (6467), while the live Remote v2
+  /// session listens on 6466. Prefer a custom advertised port, then 6466.
+  static List<int> remotePortCandidates(int advertisedPort) {
+    final ports = <int>[];
+    if (advertisedPort > 0 && advertisedPort != _pairingPort) {
+      ports.add(advertisedPort);
+    }
+    if (!ports.contains(_remotePort)) ports.add(_remotePort);
+    return ports;
+  }
+
+  /// Updates the display name used for reconnect errors and stored state.
+  void renameDevice(String name) {
+    final device = _device;
+    if (device == null) return;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    _device = device.copyWith(name: trimmed);
+  }
 
   /// Configure, ping, IME and other control messages received from the TV.
   Stream<IncomingTvMessage> get incomingMessages => _incomingController.stream;
@@ -58,59 +111,190 @@ class GoogleTvRemoteClient {
     return normalize(certificate.pem) == normalize(storedPem);
   }
 
-  Future<void> connect(TvDevice device) async {
-    await disconnect();
+  Future<({String tvCertificate, String clientCertificate, String privateKey})?>
+      _readCredentials(TvDevice device) => _readCredentialsForHost(device.host);
+
+  Future<({String tvCertificate, String clientCertificate, String privateKey})?>
+      _readCredentialsForHost(String host) async {
     final tvCertificate = await _storage.read(
-      key: _credentialKey(device.host, 'tv_certificate'),
+      key: _credentialKey(host, 'tv_certificate'),
     );
     final clientCertificate = await _storage.read(
-      key: _credentialKey(device.host, 'client_certificate'),
+      key: _credentialKey(host, 'client_certificate'),
     );
     final privateKey = await _storage.read(
-      key: _credentialKey(device.host, 'client_private_key'),
+      key: _credentialKey(host, 'client_private_key'),
     );
-
     if (tvCertificate == null ||
         clientCertificate == null ||
         privateKey == null) {
-      throw const PairingRequiredException();
+      return null;
     }
-
-    final context = SecurityContext(withTrustedRoots: false)
-      ..setTrustedCertificatesBytes(utf8.encode(tvCertificate))
-      ..useCertificateChainBytes(utf8.encode(clientCertificate))
-      ..usePrivateKeyBytes(utf8.encode(privateKey));
-
-    _socket = await SecureSocket.connect(
-      device.host,
-      device.port,
-      context: context,
-      onBadCertificate: (certificate) =>
-          _matchesStoredCertificate(certificate, tvCertificate),
-      timeout: const Duration(seconds: 5),
+    return (
+      tvCertificate: tvCertificate,
+      clientCertificate: clientCertificate,
+      privateKey: privateKey,
     );
-    final socket = _socket!;
-    _activeFeatures = GoogleTvProtocol.activeFeatures;
-    final configured = Completer<void>();
-    _configured = configured;
-    _framesSub = GoogleTvProtocol.decodeFrames(socket).listen(
-      _handleIncoming,
-      onDone: () {
-        if (identical(_socket, socket)) _socket = null;
-      },
-      onError: (_) {
-        if (identical(_socket, socket)) _socket = null;
-      },
-      cancelOnError: true,
-    );
-    try {
-      await configured.future.timeout(const Duration(milliseconds: 800));
-    } on TimeoutException {
-      // Some TVs do not require the configure exchange before key injection.
+  }
+
+  /// Whether this phone already has complete pairing credentials for [host].
+  Future<bool> isPaired(String host) async {
+    return await _readCredentialsForHost(host) != null;
+  }
+
+  /// Re-keys stored credentials when DHCP moves a paired TV to a new IP.
+  Future<void> adoptCredentials({
+    required String fromHost,
+    required String toHost,
+  }) async {
+    if (fromHost == toHost) return;
+    final credentials = await _readCredentialsForHost(fromHost);
+    if (credentials == null) return;
+    final targetHasCredentials = await _readCredentialsForHost(toHost) != null;
+    if (!targetHasCredentials) {
+      await _storage.write(
+        key: _credentialKey(toHost, 'tv_certificate'),
+        value: credentials.tvCertificate,
+      );
+      await _storage.write(
+        key: _credentialKey(toHost, 'client_certificate'),
+        value: credentials.clientCertificate,
+      );
+      await _storage.write(
+        key: _credentialKey(toHost, 'client_private_key'),
+        value: credentials.privateKey,
+      );
+    }
+    // Remove stale pinning for the old address so a different device later
+    // assigned that IP cannot be mistaken for an already-paired TV.
+    for (final field in const [
+      'tv_certificate',
+      'client_certificate',
+      'client_private_key',
+    ]) {
+      await _storage.delete(key: _credentialKey(fromHost, field));
     }
   }
 
-  void _handleIncoming(Uint8List frame) {
+  Future<void> connect(TvDevice device) async {
+    if (_closed) throw StateError('The TV remote client is closed.');
+    _device = device;
+    final inFlight = _connecting;
+    if (inFlight != null) {
+      try {
+        await inFlight;
+      } catch (_) {
+        // A previous automatic reconnect attempt has finished.
+      }
+    }
+    await _closeSocket();
+    await _startConnection(device);
+  }
+
+  Future<void> _startConnection(TvDevice device) {
+    final future = _openSocket(device);
+    _connecting = future;
+    return future.whenComplete(() {
+      if (identical(_connecting, future)) _connecting = null;
+    });
+  }
+
+  Future<void> _openSocket(TvDevice device) async {
+    _setConnectionState(RemoteConnectionState.connecting);
+    try {
+      final credentials = await _readCredentials(device);
+      if (credentials == null) throw const PairingRequiredException();
+
+      final context = SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificatesBytes(utf8.encode(credentials.tvCertificate))
+        ..useCertificateChainBytes(
+          utf8.encode(credentials.clientCertificate),
+        )
+        ..usePrivateKeyBytes(utf8.encode(credentials.privateKey));
+
+      SecureSocket? connected;
+      Object? lastConnectError;
+      for (final port in remotePortCandidates(device.port)) {
+        try {
+          connected = await SecureSocket.connect(
+            device.host,
+            port,
+            context: context,
+            onBadCertificate: (certificate) => _matchesStoredCertificate(
+              certificate,
+              credentials.tvCertificate,
+            ),
+            timeout: _connectTimeout,
+          );
+          break;
+        } catch (error) {
+          lastConnectError = error;
+        }
+      }
+      if (connected == null) {
+        if (lastConnectError is HandshakeException ||
+            lastConnectError is TlsException) {
+          // The TV answered but rejected our stored certificate/identity.
+          // Clearing its pairing data means it must be paired again.
+          throw const PairingRequiredException();
+        }
+        throw lastConnectError ?? const SocketException('TV did not answer.');
+      }
+      final socket = connected;
+      try {
+        socket.setOption(SocketOption.tcpNoDelay, true);
+      } catch (_) {
+        // Optional socket tuning.
+      }
+      if (_closed) {
+        socket.destroy();
+        throw StateError('The TV remote client is closed.');
+      }
+
+      _activeFeatures = GoogleTvProtocol.activeFeatures;
+      _lastInboundAt = DateTime.now();
+      _imeCounter = 0;
+      _imeFieldCounter = 0;
+      final configured = Completer<void>();
+      _configured = configured;
+      _socket = socket;
+      _framesSub = GoogleTvProtocol.decodeFrames(socket).listen(
+        (frame) => _handleIncoming(socket, frame),
+        onDone: () => _handleSocketClosed(
+          socket,
+          'The TV closed the remote connection.',
+        ),
+        onError: (Object error) => _handleSocketClosed(socket, error),
+        cancelOnError: true,
+      );
+      try {
+        await configured.future.timeout(const Duration(milliseconds: 800));
+      } on TimeoutException {
+        // Some TVs do not require the configure exchange before key injection.
+      }
+      if (!identical(_socket, socket) || _closed) {
+        throw RemoteConnectionException(
+          _lastError ?? 'The TV closed the connection during setup.',
+        );
+      }
+      _lastConnectionFailure = null;
+      _setConnectionState(RemoteConnectionState.connected);
+    } catch (error) {
+      _lastConnectionFailure = error;
+      if (_socket != null) await _closeSocket(error: '$error');
+      if (identical(_connectionState, RemoteConnectionState.connecting)) {
+        _setConnectionState(
+          RemoteConnectionState.disconnected,
+          error: '$error',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  void _handleIncoming(SecureSocket socket, Uint8List frame) {
+    if (!identical(_socket, socket)) return;
+    _lastInboundAt = DateTime.now();
     final IncomingTvMessage message;
     try {
       message = GoogleTvProtocol.parseIncoming(frame);
@@ -120,17 +304,24 @@ class GoogleTvRemoteClient {
 
     if (message.supportedFeatures != null) {
       _activeFeatures &= message.supportedFeatures!;
-      _writeMessage(
+      _writeUnsolicited(
+        socket,
         GoogleTvProtocol.encodeConfigureResponse(_activeFeatures),
       );
       final configured = _configured;
       if (configured != null && !configured.isCompleted) configured.complete();
     }
     if (message.setActive) {
-      _writeMessage(GoogleTvProtocol.encodeSetActiveResponse(_activeFeatures));
+      _writeUnsolicited(
+        socket,
+        GoogleTvProtocol.encodeSetActiveResponse(_activeFeatures),
+      );
     }
     if (message.pingRequest != null) {
-      _writeMessage(GoogleTvProtocol.encodePingResponse(message.pingRequest!));
+      _writeUnsolicited(
+        socket,
+        GoogleTvProtocol.encodePingResponse(message.pingRequest!),
+      );
     }
     if (message.imeCounter != null) _imeCounter = message.imeCounter!;
     if (message.imeFieldCounter != null) {
@@ -145,11 +336,172 @@ class GoogleTvRemoteClient {
     }
   }
 
-  void _writeMessage(Uint8List message) {
+  void _writeUnsolicited(SecureSocket socket, Uint8List message) {
+    if (!identical(_socket, socket)) return;
+    try {
+      socket.add(GoogleTvProtocol.frame(message));
+    } catch (error) {
+      _handleSocketClosed(socket, error);
+      return;
+    }
+    unawaited(_flushSocket(socket));
+  }
+
+  Future<void> _flushSocket(SecureSocket socket) async {
+    try {
+      await socket.flush().timeout(_flushTimeout);
+    } catch (error) {
+      _handleSocketClosed(socket, error);
+    }
+  }
+
+  void _handleSocketClosed(SecureSocket socket, Object error) {
+    if (!identical(_socket, socket)) return;
+    unawaited(_closeSocket(error: '$error'));
+  }
+
+  Future<void> _closeSocket({String? error}) async {
     final socket = _socket;
-    if (socket == null) return;
+    _socket = null;
+    final subscription = _framesSub;
+    _framesSub = null;
+    if (socket != null) {
+      try {
+        socket.destroy();
+      } catch (_) {
+        // Socket may already be closed.
+      }
+    }
+    try {
+      await subscription?.cancel();
+    } catch (_) {
+      // Subscription may already be done.
+    }
+    final configured = _configured;
+    _configured = null;
+    if (configured != null && !configured.isCompleted) configured.complete();
+    final pendingVoice = _voiceBegin;
+    _voiceBegin = null;
+    if (pendingVoice != null && !pendingVoice.isCompleted) {
+      pendingVoice.completeError(StateError('TV connection closed.'));
+    }
+    _voiceSessionId = null;
+    _voiceBuffer.clear();
+    _imeCounter = 0;
+    _imeFieldCounter = 0;
+    _setConnectionState(RemoteConnectionState.disconnected, error: error);
+  }
+
+  void _setConnectionState(RemoteConnectionState state, {String? error}) {
+    _connectionState = state;
+    if (error != null) {
+      _lastError = error;
+    } else if (state == RemoteConnectionState.connected ||
+        state == RemoteConnectionState.connecting ||
+        state == RemoteConnectionState.disconnected) {
+      _lastError = null;
+    }
+    if (!_connectionController.isClosed) _connectionController.add(state);
+  }
+
+  /// Reconnects to the last TV when the saved credentials are still valid.
+  Future<bool> ensureConnected() async {
+    if (_closed) return false;
+    if (_socket != null) return true;
+    final device = _device;
+    if (device == null) return false;
+    final inFlight = _connecting;
+    if (inFlight != null) {
+      try {
+        await inFlight;
+      } catch (_) {
+        // Fall through and inspect the resulting socket state.
+      }
+      return _socket != null;
+    }
+    try {
+      await _startConnection(device);
+      return _socket != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Replaces a half-open socket after the app returns from the background.
+  Future<bool> validateConnection({
+    Duration staleAfter = const Duration(seconds: 45),
+  }) async {
+    if (_closed) return false;
+    final socket = _socket;
+    if (socket != null) {
+      if (DateTime.now().difference(_lastInboundAt) <= staleAfter) {
+        return true;
+      }
+      await _closeSocket(error: 'The remote connection went stale.');
+    }
+    return ensureConnected();
+  }
+
+  Future<SecureSocket> _preparedSocket() async {
+    var socket = _socket;
+    // The TV pings every few seconds while awake. If nothing has arrived for
+    // a while, replace the socket before sending so a half-open connection
+    // (sleeping TV, Wi-Fi handoff) cannot swallow the command silently.
+    if (socket != null &&
+        DateTime.now().difference(_lastInboundAt) > _staleAfter) {
+      await _closeSocket(error: 'The remote connection went stale.');
+      socket = null;
+    }
+    if (socket == null) {
+      final device = _device;
+      if (device == null) {
+        throw StateError('Connect and pair with a TV before sending commands.');
+      }
+      final reconnected = await ensureConnected();
+      socket = _socket;
+      if (!reconnected || socket == null) {
+        final failure = _lastConnectionFailure;
+        if (failure is PairingRequiredException) throw failure;
+        throw RemoteConnectionException(
+          'Could not reach ${device.name}. Make sure the TV is on and on the same Wi-Fi.',
+        );
+      }
+    }
+    return socket;
+  }
+
+  Future<void> _writeAndFlush(SecureSocket socket, Uint8List message) async {
+    if (!identical(_socket, socket)) {
+      throw const SocketException('Remote connection closed.');
+    }
     socket.add(GoogleTvProtocol.frame(message));
-    unawaited(socket.flush().catchError((_) {}));
+    await socket.flush().timeout(_flushTimeout);
+  }
+
+  Future<void> _sendEncoded(Uint8List message, {bool retry = true}) async {
+    final socket = await _preparedSocket();
+    try {
+      await _writeAndFlush(socket, message);
+    } catch (error) {
+      await _closeSocket(error: '$error');
+      if (!retry) rethrow;
+      final reconnected = await ensureConnected();
+      final replacement = _socket;
+      if (!reconnected || replacement == null) {
+        final failure = _lastConnectionFailure;
+        if (failure is PairingRequiredException) throw failure;
+        final device = _device;
+        throw RemoteConnectionException(
+          'Could not reach ${device?.name ?? 'the TV'}. Make sure it is on and on the same Wi-Fi.',
+        );
+      }
+      try {
+        await _writeAndFlush(replacement, message);
+      } catch (retryError) {
+        await _closeSocket(error: '$retryError');
+        rethrow;
+      }
+    }
   }
 
   Future<void> startPairing(TvDevice device) async {
@@ -162,7 +514,7 @@ class GoogleTvRemoteClient {
     try {
       final socket = await SecureSocket.connect(
         device.host,
-        6467,
+        _pairingPort,
         context: context,
         onBadCertificate: (_) => true,
         timeout: const Duration(seconds: 8),
@@ -229,49 +581,26 @@ class GoogleTvRemoteClient {
     RemoteKey key, {
     RemoteDirection direction = GoogleTvProtocol.shortPress,
   }) async {
-    final socket = _socket;
-    if (socket == null) {
-      throw StateError('Connect and pair with a TV before sending commands.');
-    }
-    socket.add(
-      GoogleTvProtocol.frame(
-        GoogleTvProtocol.encodeKey(key, direction: direction),
-      ),
+    await _sendEncoded(
+      GoogleTvProtocol.encodeKey(key, direction: direction),
     );
-    await socket.flush();
   }
 
   /// Sends typed text to the TV's focused IME text field.
   Future<void> sendText(String text) async {
     if (text.isEmpty) return;
-    final socket = _socket;
-    if (socket == null) {
-      throw StateError('Connect and pair with a TV before typing.');
-    }
-    socket.add(
-      GoogleTvProtocol.frame(
-        GoogleTvProtocol.encodeText(
-          text,
-          imeCounter: _imeCounter,
-          fieldCounter: _imeFieldCounter,
-        ),
+    await _sendEncoded(
+      GoogleTvProtocol.encodeText(
+        text,
+        imeCounter: _imeCounter,
+        fieldCounter: _imeFieldCounter,
       ),
     );
-    await socket.flush();
   }
 
   /// Launches an app on the TV using a deep link or package name.
   Future<void> launchApp(String appLinkOrPackage) async {
-    final socket = _socket;
-    if (socket == null) {
-      throw StateError('Connect and pair with a TV before opening apps.');
-    }
-    socket.add(
-      GoogleTvProtocol.frame(
-        GoogleTvProtocol.encodeLaunchApp(appLinkOrPackage),
-      ),
-    );
-    await socket.flush();
+    await _sendEncoded(GoogleTvProtocol.encodeLaunchApp(appLinkOrPackage));
   }
 
   /// Sends KEYCODE_SEARCH to open the TV assistant and waits for the TV to
@@ -279,7 +608,7 @@ class GoogleTvRemoteClient {
   Future<int> startVoice({
     Duration timeout = const Duration(seconds: 3),
   }) async {
-    if (_socket == null) {
+    if (_socket == null && _device == null) {
       throw StateError('Connect and pair with a TV before sending commands.');
     }
     if (_voiceBegin != null || _voiceSessionId != null) {
@@ -292,7 +621,10 @@ class GoogleTvRemoteClient {
       final sessionId = await pending.future.timeout(timeout);
       _voiceSessionId = sessionId;
       _voiceBuffer.clear();
-      _writeMessage(GoogleTvProtocol.encodeVoiceBegin(sessionId));
+      await _sendEncoded(
+        GoogleTvProtocol.encodeVoiceBegin(sessionId),
+        retry: false,
+      );
       return sessionId;
     } on TimeoutException {
       throw TimeoutException(
@@ -341,13 +673,10 @@ class GoogleTvRemoteClient {
         )..setRange(0, remaining.length, remaining);
         await _sendVoiceSamples(sessionId, padded);
       }
-      final socket = _socket;
-      if (socket != null) {
-        socket.add(
-          GoogleTvProtocol.frame(GoogleTvProtocol.encodeVoiceEnd(sessionId)),
-        );
-        await socket.flush();
-      }
+      await _sendEncoded(
+        GoogleTvProtocol.encodeVoiceEnd(sessionId),
+        retry: false,
+      );
     } catch (_) {
       // The connection may already be gone when stopping capture.
     } finally {
@@ -356,10 +685,6 @@ class GoogleTvRemoteClient {
   }
 
   Future<void> _sendVoiceSamples(int sessionId, Uint8List samples) async {
-    final socket = _socket;
-    if (socket == null) {
-      throw StateError('Connect and pair with a TV before sending commands.');
-    }
     for (var offset = 0;
         offset < samples.length;
         offset += GoogleTvProtocol.voiceChunkSize) {
@@ -374,38 +699,25 @@ class GoogleTvRemoteClient {
           ..setRange(0, piece.length, piece);
         piece = padded;
       }
-      socket.add(
-        GoogleTvProtocol.frame(
-          GoogleTvProtocol.encodeVoicePayload(sessionId, piece),
-        ),
+      await _sendEncoded(
+        GoogleTvProtocol.encodeVoicePayload(sessionId, piece),
+        retry: false,
       );
     }
-    await socket.flush();
   }
 
   Future<void> disconnect() async {
+    _device = null;
     if (_voiceSessionId != null) await endVoice();
-    final pending = _voiceBegin;
-    if (pending != null && !pending.isCompleted) {
-      pending.completeError(StateError('Disconnected.'));
-    }
-    _voiceBegin = null;
-    _voiceSessionId = null;
-    _voiceBuffer.clear();
-    _imeCounter = 0;
-    _imeFieldCounter = 0;
-    final frames = _framesSub;
-    _framesSub = null;
-    await frames?.cancel();
-    final socket = _socket;
-    _socket = null;
-    await socket?.close();
+    await _closeSocket();
     await _closePairingSession();
   }
 
   Future<void> dispose() async {
+    _closed = true;
     await disconnect();
     await _incomingController.close();
+    await _connectionController.close();
   }
 
   Future<GoogleTvIdentity> _loadOrCreateIdentity(String host) async {

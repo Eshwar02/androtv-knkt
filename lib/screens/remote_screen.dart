@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show HandshakeException, Platform, TlsException;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -14,10 +15,14 @@ import '../services/cast_controller.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
 import '../services/google_tv_identity.dart';
+import '../services/paired_tv_store.dart';
 import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
+import '../services/tv_name_store.dart';
 import '../services/voice_input.dart';
+import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
+import '../ui/remote_controls.dart';
 import 'apps_screen.dart';
 import 'cast_screen.dart';
 import 'keyboard_screen.dart';
@@ -25,9 +30,22 @@ import 'keyboard_screen.dart';
 enum _RemoteMode { buttons, trackpad, presenter, games }
 
 class RemoteScreen extends StatefulWidget {
-  const RemoteScreen({required this.settings, super.key});
+  const RemoteScreen({
+    required this.settings,
+    this.discovery,
+    this.remote,
+    this.autoDiscover,
+    super.key,
+  });
 
   final AppSettings settings;
+
+  /// Optional overrides used by tests.
+  final TvDiscovery? discovery;
+  final GoogleTvRemoteClient? remote;
+
+  /// Defaults to true on Android, where the app runs and mDNS is available.
+  final bool? autoDiscover;
 
   @override
   State<RemoteScreen> createState() => _RemoteScreenState();
@@ -35,14 +53,17 @@ class RemoteScreen extends StatefulWidget {
 
 class _RemoteScreenState extends State<RemoteScreen>
     with WidgetsBindingObserver {
-  final _discovery = TvDiscovery();
-  final _remote = GoogleTvRemoteClient();
+  late final TvDiscovery _discovery = widget.discovery ?? TvDiscovery();
+  late final GoogleTvRemoteClient _remote =
+      widget.remote ?? GoogleTvRemoteClient();
+  late final bool _ownsRemote = widget.remote == null;
   final _sensor = SensorInput();
   final _voice = VoiceInput();
   final _cast = CastController();
   late final Stream<GyroSample> _gyroStream = _sensor.gyroscope();
   TvDevice? _selectedDevice;
   bool _isScanning = false;
+  bool _pairingInProgress = false;
   _RemoteMode _mode = _RemoteMode.buttons;
   bool _gyroAvailable = false;
   bool _gyroEnabled = false;
@@ -59,6 +80,12 @@ class _RemoteScreenState extends State<RemoteScreen>
   String? _lastAutoKeyboardKey;
   RemoteKey? _joystickDirection;
   final Set<RemoteKey> _heldGameKeys = {};
+  StreamSubscription<RemoteConnectionState>? _connectionSub;
+  Timer? _reconnectTimer;
+  int _reconnectAttempt = 0;
+  bool _foreground = true;
+  bool _autoReconnect = false;
+  DateTime? _pausedAt;
 
   @override
   void initState() {
@@ -79,7 +106,97 @@ class _RemoteScreenState extends State<RemoteScreen>
         if (route != null && route.isCurrent) _openKeyboard();
       });
     });
+    _connectionSub = _remote.connectionStream.listen(_onConnectionChanged);
     unawaited(_checkGyroscope());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final autoDiscover = widget.autoDiscover ?? Platform.isAndroid;
+      if (autoDiscover) unawaited(_scanForTvs(automatic: true));
+    });
+  }
+
+  void _onConnectionChanged(RemoteConnectionState state) {
+    if (!mounted) return;
+    if (state == RemoteConnectionState.connected) {
+      _autoReconnect = true;
+      _reconnectAttempt = 0;
+      _cancelReconnectTimer();
+    } else if (state == RemoteConnectionState.disconnected &&
+        _autoReconnect &&
+        _foreground &&
+        _selectedDevice != null) {
+      _scheduleReconnect();
+    }
+    setState(() {});
+  }
+
+  void _cancelReconnectTimer() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+  }
+
+  void _scheduleReconnect() {
+    if (_reconnectTimer != null ||
+        !_foreground ||
+        !_autoReconnect ||
+        _selectedDevice == null) {
+      return;
+    }
+    const delays = [1, 2, 4, 8, 12];
+    final seconds = delays[math.min(_reconnectAttempt, delays.length - 1)];
+    _reconnectTimer = Timer(Duration(seconds: seconds), () {
+      _reconnectTimer = null;
+      if (!mounted || !_foreground || !_autoReconnect) return;
+      _reconnectAttempt = math.min(_reconnectAttempt + 1, delays.length - 1);
+      unawaited(_attemptReconnect());
+    });
+  }
+
+  Future<void> _attemptReconnect() async {
+    final device = _selectedDevice;
+    if (device == null) return;
+    final ok = await _remote.ensureConnected();
+    if (ok || !mounted) return;
+    if (_requiresPairing(_remote.lastConnectionFailure)) {
+      _cancelReconnectTimer();
+      if (!_pairingInProgress) {
+        await _pairWithTv(device);
+      }
+      return;
+    }
+    if (mounted && _foreground && _autoReconnect) {
+      _scheduleReconnect();
+    }
+  }
+
+  static bool _requiresPairing(Object? failure) =>
+      failure is PairingRequiredException ||
+      failure is HandshakeException ||
+      failure is TlsException;
+
+  Future<void> _handlePairingRequired() async {
+    final device = _selectedDevice;
+    if (device == null) {
+      _hintInputOnce('Find and pair with a TV before using the remote.');
+      return;
+    }
+    if (_pairingInProgress) return;
+    _cancelReconnectTimer();
+    await _pairWithTv(device);
+  }
+
+  Future<void> _validateAndReconnect({bool force = false}) async {
+    final connected = await _remote.validateConnection(
+      staleAfter: force ? Duration.zero : const Duration(seconds: 45),
+    );
+    if (!mounted) return;
+    if (connected) return;
+    if (!_foreground || !_autoReconnect) return;
+    if (_requiresPairing(_remote.lastConnectionFailure)) {
+      await _handlePairingRequired();
+      return;
+    }
+    _scheduleReconnect();
   }
 
   Future<void> _checkGyroscope() async {
@@ -238,10 +355,28 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _foreground = false;
+      _pausedAt ??= DateTime.now();
+      _cancelReconnectTimer();
       _releaseGameplay();
       unawaited(_stopVoice());
       if (_presenterTimerRunning) _togglePresenterTimer();
+    } else if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      final pausedAt = _pausedAt;
+      _pausedAt = null;
+      if (_autoReconnect && _selectedDevice != null) {
+        final suspendedFor = pausedAt == null
+            ? Duration.zero
+            : DateTime.now().difference(pausedAt);
+        unawaited(
+          _validateAndReconnect(
+            force: suspendedFor >= const Duration(seconds: 2),
+          ),
+        );
+      }
     }
   }
 
@@ -254,20 +389,28 @@ class _RemoteScreenState extends State<RemoteScreen>
       await _remote.send(key);
     } on StateError {
       _hintInputOnce('Find and pair with a TV before using the remote.');
+    } on RemoteConnectionException catch (error) {
+      _hintInputOnce(error.message);
+    } on PairingRequiredException {
+      await _handlePairingRequired();
     } catch (error) {
       _hintInputOnce('Command failed: $error');
     }
   }
 
   Future<void> _gameKeyDown(RemoteKey key) async {
+    if (_heldGameKeys.contains(key)) return;
+    Haptics.tap();
     if (!_remote.isConnected) {
       _hintInputOnce('Find and pair with a TV before using the remote.');
       return;
     }
-    if (!_heldGameKeys.add(key)) return;
-    HapticFeedback.selectionClick();
+    _heldGameKeys.add(key);
     try {
       await _remote.send(key, direction: RemoteDirection.startLong);
+    } on PairingRequiredException {
+      _heldGameKeys.remove(key);
+      await _handlePairingRequired();
     } catch (error) {
       _heldGameKeys.remove(key);
       _hintInputOnce('Game control failed: $error');
@@ -306,36 +449,67 @@ class _RemoteScreenState extends State<RemoteScreen>
     if (mounted) _showMessage(message);
   }
 
-  Future<void> _findTv() async {
+  Future<void> _findTv() => _scanForTvs(automatic: false);
+
+  Future<void> _scanForTvs({required bool automatic}) async {
+    if (_isScanning) return;
     setState(() => _isScanning = true);
     try {
-      final devices = await _discovery.discover();
-      if (!mounted) return;
-      if (devices.isEmpty) {
-        _showMessage('No Android TV Remote devices found on this network.');
-        return;
+      List<TvDevice> exposed = const [];
+      Object? discoveryError;
+      try {
+        exposed = await _discovery.discover(
+          scanDuration: automatic
+              ? const Duration(seconds: 3)
+              : const Duration(seconds: 4),
+        );
+      } catch (error) {
+        discoveryError = error;
       }
+      if (!mounted) return;
+      final resolved = await TvNameStore.resolveAll(exposed);
+      final devices = <TvDevice>[];
+      for (final device in resolved) {
+        devices.add(await _reconcilePairedDevice(device));
+      }
+      if (!mounted) return;
 
-      final device = await showModalBottomSheet<TvDevice>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              const ListTile(title: Text('Choose a TV')),
-              for (final device in devices)
-                ListTile(
-                  leading: const Icon(Icons.tv),
-                  title: Text(device.name),
-                  subtitle: Text(device.host),
-                  onTap: () => Navigator.pop(context, device),
-                ),
-            ],
-          ),
-        ),
-      );
-      if (device != null) await _connect(device);
+      final paired = <TvDevice>[];
+      for (final device in devices) {
+        if (await _remote.isPaired(device.host)) paired.add(device);
+      }
+      if (!mounted) return;
+
+      TvDevice? selected;
+      if (automatic) {
+        if (paired.isNotEmpty) {
+          selected = await _preferredPairedDevice(paired);
+        }
+        // mDNS can be blocked by some routers. The last paired TV can still be
+        // reached directly at its saved address.
+        selected ??= await _recentPairedDevice();
+      }
+      if (selected == null) {
+        if (devices.isEmpty) {
+          if (discoveryError != null) {
+            _showMessage('Discovery failed: $discoveryError');
+          } else if (!automatic) {
+            _showMessage(
+              'No Android TV Remote devices found on this network.',
+            );
+          }
+          return;
+        }
+        if (mounted) {
+          final route = ModalRoute.of(context);
+          if (route != null && !route.isCurrent) return;
+        }
+        selected = await _showDeviceChooser(devices, paired);
+      }
+      if (selected != null) {
+        if (mounted) setState(() => _isScanning = false);
+        await _connect(selected);
+      }
     } catch (error) {
       if (mounted) _showMessage('Discovery failed: $error');
     } finally {
@@ -343,27 +517,161 @@ class _RemoteScreenState extends State<RemoteScreen>
     }
   }
 
+  Future<TvDevice?> _recentPairedDevice() async {
+    final recent = await PairedTvStore.mostRecent();
+    if (recent == null) return null;
+    if (!await _remote.isPaired(recent.host)) return null;
+    final name = await TvNameStore.resolveName(
+      recent.host,
+      recent.displayName,
+    );
+    return recent.toDevice().copyWith(name: name);
+  }
+
+  Future<TvDevice> _reconcilePairedDevice(TvDevice device) async {
+    final record = await PairedTvStore.findMatch(device);
+    if (record == null) return device;
+    if (record.host != device.host) {
+      await _remote.adoptCredentials(
+        fromHost: record.host,
+        toHost: device.host,
+      );
+      await TvNameStore.move(record.host, device.host);
+      await PairedTvStore.updateHost(record.host, device);
+    }
+    final customName = await TvNameStore.read(device.host);
+    if (customName != null && customName.isNotEmpty) {
+      return device.copyWith(name: customName);
+    }
+    if (record.displayName.isNotEmpty) {
+      return device.copyWith(name: record.displayName);
+    }
+    return device;
+  }
+
+  Future<TvDevice> _preferredPairedDevice(List<TvDevice> paired) async {
+    final recent = await PairedTvStore.mostRecent();
+    if (recent != null) {
+      for (final device in paired) {
+        if (device.host == recent.host ||
+            device.identityName.toLowerCase() ==
+                recent.serviceName.toLowerCase()) {
+          return device;
+        }
+      }
+    }
+    return paired.first;
+  }
+
+  Future<TvDevice?> _showDeviceChooser(
+    List<TvDevice> devices,
+    List<TvDevice> paired,
+  ) {
+    final pairedHosts = {for (final device in paired) device.host};
+    return showModalBottomSheet<TvDevice>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.7,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const ListTile(title: Text('Choose a TV')),
+              for (final device in devices)
+                ListTile(
+                  leading: Icon(
+                    pairedHosts.contains(device.host)
+                        ? Icons.tv_rounded
+                        : Icons.tv_outlined,
+                  ),
+                  title: Text(
+                    device.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    pairedHosts.contains(device.host)
+                        ? 'Paired · ${device.host}'
+                        : device.host,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () {
+                    Haptics.tap();
+                    Navigator.pop(context, device);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _connect(TvDevice device) async {
+    _autoReconnect = false;
+    _cancelReconnectTimer();
+    _reconnectAttempt = 0;
     setState(() {
       _selectedDevice = device;
       _imeActive = false;
       _lastAutoKeyboardKey = null;
     });
+    final wasPaired = await _remote.isPaired(device.host);
+    if (!mounted) return;
     try {
       await _remote.connect(device);
+      await PairedTvStore.remember(device);
       if (mounted) {
+        _autoReconnect = true;
+        _reconnectAttempt = 0;
         setState(() {});
         _showMessage('Connected to ${device.name}.');
       }
     } on PairingRequiredException {
-      await _pairWithTv(device);
+      if (mounted) await _pairWithTv(device);
     } catch (error) {
-      if (mounted) _showMessage('Could not connect: $error');
+      if (_requiresPairing(error)) {
+        if (mounted) await _pairWithTv(device);
+        return;
+      }
+      if (mounted) {
+        if (wasPaired) {
+          _autoReconnect = true;
+          _scheduleReconnect();
+        }
+        _showMessage('Could not connect: $error');
+      }
     }
   }
 
+  Future<void> _renameTv() async {
+    final device = _selectedDevice;
+    if (device == null) return;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => _RenameTvDialog(initialName: device.name),
+    );
+    if (!mounted) return;
+    final name = result?.trim();
+    if (name == null || name.isEmpty) return;
+    final current = _selectedDevice;
+    if (current == null) return;
+    await TvNameStore.save(current, name);
+    await PairedTvStore.rename(current, name);
+    _remote.renameDevice(name);
+    if (!mounted) return;
+    setState(() => _selectedDevice = current.copyWith(name: name));
+    _showMessage('Renamed TV to $name.');
+  }
+
   Future<void> _pairWithTv(TvDevice device) async {
-    final codeController = TextEditingController();
+    if (_pairingInProgress) return;
+    _pairingInProgress = true;
     try {
       await _remote.startPairing(device);
       if (!mounted) {
@@ -377,52 +685,28 @@ class _RemoteScreenState extends State<RemoteScreen>
         }
         final pairingCode = await showDialog<String>(
           context: context,
-          builder: (context) => AlertDialog(
-            title: Text('Pair ${device.name}'),
-            content: TextField(
-              controller: codeController,
-              autofocus: true,
-              maxLength: 6,
-              keyboardType: TextInputType.text,
-              textCapitalization: TextCapitalization.characters,
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'Pairing code',
-                hintText: '6 hexadecimal characters',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(
-                  context,
-                  codeController.text.trim(),
-                ),
-                child: const Text('Pair'),
-              ),
-            ],
-          ),
+          builder: (context) => _PairingCodeDialog(deviceName: device.name),
         );
 
         if (pairingCode == null) {
           await _remote.cancelPairing();
+          _cancelReconnectTimer();
+          if (mounted) setState(() => _autoReconnect = false);
           return;
         }
 
         try {
           await _remote.finishPairing(pairingCode);
+          await PairedTvStore.remember(device);
           if (mounted) {
+            _autoReconnect = true;
+            _reconnectAttempt = 0;
+            _cancelReconnectTimer();
             setState(() {});
             _showMessage('Paired with ${device.name}.');
           }
           return;
         } on InvalidPairingCodeException {
-          codeController.clear();
           if (mounted) _showMessage('That code did not match. Try again.');
         }
       }
@@ -430,7 +714,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       await _remote.cancelPairing();
       if (mounted) _showMessage('Pairing failed: $error');
     } finally {
-      codeController.dispose();
+      _pairingInProgress = false;
     }
   }
 
@@ -439,6 +723,10 @@ class _RemoteScreenState extends State<RemoteScreen>
       await _remote.send(key);
     } on StateError {
       _showMessage('Find and pair with a TV before using the remote.');
+    } on RemoteConnectionException catch (error) {
+      _showMessage(error.message);
+    } on PairingRequiredException {
+      await _handlePairingRequired();
     } catch (error) {
       _showMessage('Command failed: $error');
     }
@@ -471,6 +759,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                 ],
                 selected: {widget.settings.themeMode},
                 onSelectionChanged: (selection) {
+                  Haptics.tap();
                   widget.settings.setThemeMode(selection.first);
                 },
               ),
@@ -479,7 +768,10 @@ class _RemoteScreenState extends State<RemoteScreen>
                 contentPadding: EdgeInsets.zero,
                 title: const Text('High contrast'),
                 value: widget.settings.highContrast,
-                onChanged: widget.settings.setHighContrast,
+                onChanged: (value) {
+                  Haptics.tap();
+                  widget.settings.setHighContrast(value);
+                },
               ),
             ],
           ),
@@ -491,12 +783,19 @@ class _RemoteScreenState extends State<RemoteScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _autoReconnect = false;
+    _cancelReconnectTimer();
+    _connectionSub?.cancel();
     _releaseGameplay();
     _incomingSub?.cancel();
     _voiceTimeout?.cancel();
     _presenterTicker?.cancel();
     unawaited(_voiceSubscription?.cancel());
-    unawaited(_voice.stopCapture().then((_) => _remote.dispose()));
+    unawaited(
+      _voice.stopCapture().then((_) {
+        if (_ownsRemote) _remote.dispose();
+      }),
+    );
     unawaited(SystemControl.setKeepScreenOn(false));
     _cast.dispose();
     super.dispose();
@@ -507,6 +806,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       MaterialPageRoute<void>(
         builder: (context) => CastScreen(
           controller: _cast,
+          remote: _remote,
           connectedDevice: _remote.isConnected ? _selectedDevice : null,
         ),
       ),
@@ -517,6 +817,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = LiquidGlassPalette.of(context);
+    final soft = SoftControlPalette.of(context);
     return LiquidGlassBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -531,8 +832,8 @@ class _RemoteScreenState extends State<RemoteScreen>
                 animation: _cast,
                 builder: (context, _) {
                   final active = _cast.hasCastSession;
-                  final tone = active ? GlassTone.purple : GlassTone.neutral;
-                  return GlassButton(
+                  final tone = active ? SoftTone.selected : SoftTone.neutral;
+                  return SoftButton(
                     tooltip: active
                         ? 'Casting — open cast controls'
                         : 'Cast media to TV',
@@ -540,40 +841,40 @@ class _RemoteScreenState extends State<RemoteScreen>
                         ? 'Casting — open cast controls'
                         : 'Cast media to TV',
                     tone: tone,
-                    borderRadius: BorderRadius.circular(999),
                     constraints: const BoxConstraints.tightFor(
-                      width: 38,
-                      height: 38,
+                      width: 40,
+                      height: 40,
                     ),
                     onPressed: _openCast,
                     child: Icon(
-                      active ? Icons.cast_connected : Icons.cast,
+                      active
+                          ? Icons.cast_connected_rounded
+                          : Icons.cast_rounded,
                       size: 20,
-                      color: palette.foregroundFor(tone: tone),
+                      color: soft.foregroundFor(tone),
                     ),
                   );
                 },
               ),
             ),
-            _appBarGlassButton(
-              tooltip: 'Apps on TV',
-              icon: Icons.apps,
-              onPressed: _openApps,
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: SoftButton(
+                tooltip: 'Appearance settings',
+                semanticLabel: 'Appearance settings',
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                onPressed: _showAppearance,
+                child: Icon(
+                  Icons.tune_rounded,
+                  size: 20,
+                  color: soft.foregroundFor(SoftTone.neutral),
+                ),
+              ),
             ),
-            _appBarGlassButton(
-              tooltip: 'Appearance settings',
-              icon: Icons.tune,
-              onPressed: _showAppearance,
-            ),
-            _appBarGlassButton(
-              tooltip: _imeActive
-                  ? 'TV text field active — open phone keyboard'
-                  : 'Type on TV with phone keyboard',
-              icon: Icons.keyboard,
-              tone: _imeActive ? GlassTone.orange : GlassTone.neutral,
-              onPressed: _openKeyboard,
-            ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 8),
           ],
         ),
         body: SafeArea(
@@ -581,83 +882,12 @@ class _RemoteScreenState extends State<RemoteScreen>
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
                 child: Column(
                   children: [
-                    Row(
-                      children: [
-                        GlassSurface(
-                          borderRadius: BorderRadius.circular(14),
-                          padding: const EdgeInsets.all(9),
-                          child: Icon(
-                            Icons.tv,
-                            color: palette.purple,
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _selectedDevice?.name ?? 'No TV selected',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  color: palette.text,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              Text(
-                                _remote.isConnected
-                                    ? 'Connected'
-                                    : 'Not connected',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: _remote.isConnected
-                                      ? palette.orange
-                                      : palette.mutedText,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        GlassButton(
-                          tooltip:
-                              _isScanning ? 'Searching for TVs' : 'Find a TV',
-                          semanticLabel:
-                              _isScanning ? 'Searching for TVs' : 'Find a TV',
-                          tone: GlassTone.purple,
-                          borderRadius: BorderRadius.circular(999),
-                          constraints: const BoxConstraints.tightFor(
-                            width: 46,
-                            height: 46,
-                          ),
-                          onPressed: _isScanning ? null : _findTv,
-                          child: _isScanning
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Icon(
-                                  Icons.wifi_find,
-                                  color: palette.foregroundFor(
-                                    tone: GlassTone.purple,
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
+                    _buildDeviceHeader(theme, palette, soft),
                     const SizedBox(height: 10),
                     _buildModeSelector(palette),
-                    const SizedBox(height: 8),
-                    _buildKeyboardBanner(palette),
                     const SizedBox(height: 10),
                     Expanded(
                       child: switch (_mode) {
@@ -677,29 +907,111 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _appBarGlassButton({
-    required String tooltip,
-    required IconData icon,
-    required VoidCallback onPressed,
-    GlassTone tone = GlassTone.neutral,
-  }) {
-    final palette = LiquidGlassPalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(left: 4),
-      child: GlassButton(
-        tooltip: tooltip,
-        semanticLabel: tooltip,
-        tone: tone,
-        borderRadius: BorderRadius.circular(999),
-        constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-        onPressed: onPressed,
-        child: Icon(
-          icon,
-          size: 20,
-          color: palette.foregroundFor(tone: tone),
+  Widget _buildDeviceHeader(
+    ThemeData theme,
+    LiquidGlassPalette palette,
+    SoftControlPalette soft,
+  ) {
+    final device = _selectedDevice;
+    final canRename = device != null;
+    final neutralInk = palette.highContrast ? soft.hcInk : soft.icon;
+    final mutedInk = palette.highContrast ? soft.hcInk : soft.mutedIcon;
+    return Row(
+      children: [
+        SoftButton(
+          tooltip: _isScanning ? 'Searching for TVs' : 'Find a TV',
+          semanticLabel: _isScanning ? 'Searching for TVs' : 'Find a TV',
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+          onPressed: _isScanning ? null : _findTv,
+          child: _isScanning
+              ? SizedBox.square(
+                  dimension: 19,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: neutralInk,
+                  ),
+                )
+              : Icon(Icons.wifi_find_rounded, size: 22, color: neutralInk),
         ),
-      ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: SoftButton(
+            tooltip: canRename ? 'Rename TV' : 'No TV selected',
+            semanticLabel:
+                canRename ? 'Rename ${device.name}' : 'No TV selected',
+            borderRadius: BorderRadius.circular(20),
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            onPressed: canRename ? _renameTv : null,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        device?.name ?? 'No TV selected',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: neutralInk,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (canRename) ...[
+                      const SizedBox(width: 5),
+                      Icon(Icons.edit_outlined, size: 13, color: mutedInk),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _connectionStatusLabel(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: _remote.isConnected
+                        ? (palette.highContrast ? soft.hcAccent : soft.warning)
+                        : mutedInk,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        SoftButton(
+          key: const Key('remote-power'),
+          tooltip: 'Power',
+          semanticLabel: 'Power',
+          tone: SoftTone.danger,
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+          onPressed: () => _send(RemoteKey.power),
+          child: Icon(
+            Icons.power_settings_new_rounded,
+            size: 23,
+            color: soft.foregroundFor(SoftTone.danger),
+          ),
+        ),
+      ],
     );
+  }
+
+  String _connectionStatusLabel() {
+    if (_remote.isConnected) return 'Connected';
+    if (_remote.connectionState == RemoteConnectionState.connecting) {
+      return 'Connecting…';
+    }
+    if (_autoReconnect && _selectedDevice != null) {
+      return _foreground ? 'Reconnecting…' : 'Paused';
+    }
+    return 'Not connected';
   }
 
   Widget _buildModeSelector(LiquidGlassPalette palette) {
@@ -709,6 +1021,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       (_RemoteMode.presenter, 'Presenter', Icons.slideshow),
       (_RemoteMode.games, 'Games', Icons.sports_esports),
     ];
+    final soft = SoftControlPalette.of(context);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       clipBehavior: Clip.none,
@@ -720,26 +1033,26 @@ class _RemoteScreenState extends State<RemoteScreen>
               child: Builder(
                 builder: (context) {
                   final selected = _mode == entry.$1;
-                  final tone = selected ? GlassTone.purple : GlassTone.neutral;
-                  final foreground = palette.foregroundFor(tone: tone);
-                  return GlassButton(
+                  final tone = selected ? SoftTone.selected : SoftTone.neutral;
+                  final foreground = soft.foregroundFor(tone);
+                  return SoftButton(
                     tooltip: entry.$2,
                     semanticLabel: entry.$2,
                     tone: tone,
                     borderRadius: BorderRadius.circular(999),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 9,
+                      vertical: 8,
                     ),
-                    constraints: const BoxConstraints(minHeight: 40),
+                    constraints: const BoxConstraints(minHeight: 38),
                     onPressed: () => _setMode(entry.$1),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(entry.$3, size: 17, color: foreground),
+                        Icon(entry.$3, size: 16, color: foreground),
                         const SizedBox(width: 6),
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 150),
+                          constraints: const BoxConstraints(maxWidth: 130),
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
@@ -748,11 +1061,11 @@ class _RemoteScreenState extends State<RemoteScreen>
                               softWrap: false,
                               style: Theme.of(context)
                                   .textTheme
-                                  .labelLarge
+                                  .labelMedium
                                   ?.copyWith(
                                     color: foreground,
                                     fontWeight: selected
-                                        ? FontWeight.w700
+                                        ? FontWeight.w800
                                         : FontWeight.w600,
                                   ),
                             ),
@@ -769,132 +1082,369 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _buildKeyboardBanner(LiquidGlassPalette palette) {
-    final active = _imeActive && _remote.isConnected;
-    final tone = active ? GlassTone.orange : GlassTone.neutral;
-    final foreground = palette.foregroundFor(tone: tone);
-    final message = active
-        ? 'TV text field active — tap to type'
-        : 'Type on TV with your phone keyboard';
-    return Semantics(
-      button: true,
-      label: message,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _openKeyboard,
-        child: GlassSurface(
-          borderRadius: BorderRadius.circular(18),
-          tone: tone,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              Icon(Icons.keyboard, size: 19, color: foreground),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  message,
-                  softWrap: true,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: foreground,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                        height: 1.2,
-                      ),
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 18, color: foreground),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildButtons(LiquidGlassPalette palette) {
+    final theme = Theme.of(context);
+    final soft = SoftControlPalette.of(context);
+    final iconInk = palette.highContrast ? soft.hcInk : soft.icon;
+    final mutedInk = palette.highContrast ? soft.hcInk : soft.mutedIcon;
+    final warningInk = palette.highContrast ? soft.hcAccent : soft.warning;
+
+    Widget iconButton({
+      Key? key,
+      required IconData icon,
+      required String tooltip,
+      required VoidCallback onPressed,
+      Color? color,
+      double width = 52,
+      double height = 44,
+      double radius = 14,
+      double iconSize = 21,
+    }) {
+      return SoftButton(
+        key: key,
+        tooltip: tooltip,
+        semanticLabel: tooltip,
+        borderRadius: BorderRadius.circular(radius),
+        constraints: BoxConstraints.tightFor(width: width, height: height),
+        onPressed: onPressed,
+        child: Icon(icon, size: iconSize, color: color ?? iconInk),
+      );
+    }
+
+    Widget verticalPill({
+      required String topTooltip,
+      required IconData topIcon,
+      required String bottomTooltip,
+      required IconData bottomIcon,
+      required VoidCallback onTop,
+      required VoidCallback onBottom,
+      String? verticalLabel,
+      IconData? centerIcon,
+      Key? topKey,
+      Key? bottomKey,
+    }) {
+      return SoftSurface(
+        width: 58,
+        height: 166,
+        borderRadius: BorderRadius.circular(999),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SoftTap(
+              key: topKey,
+              tooltip: topTooltip,
+              semanticLabel: topTooltip,
+              onTap: onTop,
+              constraints: const BoxConstraints.tightFor(height: 46),
+              child: Icon(topIcon, size: 23, color: iconInk),
+            ),
+            Expanded(
+              child: Center(
+                child: verticalLabel != null
+                    ? RotatedBox(
+                        quarterTurns: 3,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            verticalLabel,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: mutedInk,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.7,
+                            ),
+                          ),
+                        ),
+                      )
+                    : Icon(centerIcon ?? Icons.tv_rounded,
+                        size: 19, color: iconInk),
+              ),
+            ),
+            SoftTap(
+              key: bottomKey,
+              tooltip: bottomTooltip,
+              semanticLabel: bottomTooltip,
+              onTap: onBottom,
+              constraints: const BoxConstraints.tightFor(height: 46),
+              child: Icon(bottomIcon, size: 23, color: iconInk),
+            ),
+          ],
+        ),
+      );
+    }
+
     return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: IntrinsicHeight(
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    _RoundControl(
-                      label: 'Power',
-                      shortLabel: 'Power',
-                      icon: Icons.power_settings_new,
-                      tone: GlassTone.orange,
-                      onPressed: () => _send(RemoteKey.power),
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxHeight < 470 || constraints.maxWidth < 330;
+        final dpadSize = (constraints.maxWidth * (compact ? 0.64 : 0.72))
+            .clamp(176.0, 242.0);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      SoftButton(
+                        key: const Key('tv-av'),
+                        tooltip: 'TV input',
+                        semanticLabel: 'TV/AV',
+                        borderRadius: BorderRadius.circular(14),
+                        constraints: const BoxConstraints.tightFor(
+                          width: 88,
+                          height: 40,
+                        ),
+                        onPressed: () => _send(RemoteKey.tvInput),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'TV/AV',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: iconInk,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ),
+                      ),
+                      SoftButton(
+                        key: const Key('remote-apps'),
+                        tooltip: 'Apps on TV',
+                        semanticLabel: 'Apps on TV',
+                        borderRadius: BorderRadius.circular(14),
+                        constraints: const BoxConstraints.tightFor(
+                          width: 88,
+                          height: 40,
+                        ),
+                        onPressed: _openApps,
+                        child: Icon(
+                          Icons.grid_view_rounded,
+                          size: 20,
+                          color: iconInk,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compact ? 8 : 12),
+                  Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SoftDpad(
+                        size: dpadSize,
+                        onKey: (key) => unawaited(_send(key)),
+                      ),
                     ),
-                    _RoundControl(
-                      label: 'Mute',
-                      shortLabel: 'Mute',
-                      icon: Icons.volume_off_outlined,
-                      onPressed: () => _send(RemoteKey.mute),
-                    ),
-                  ],
-                ),
-                const Spacer(),
-                _DirectionPad(onPress: _send),
-                const Spacer(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    _RoundControl(
-                      label: 'Back',
-                      shortLabel: 'Back',
-                      icon: Icons.arrow_back,
-                      onPressed: () => _send(RemoteKey.back),
-                    ),
-                    _RoundControl(
-                      label: 'Home',
-                      shortLabel: 'Home',
-                      icon: Icons.home_outlined,
-                      onPressed: () => _send(RemoteKey.home),
-                    ),
-                    _RoundControl(
-                      label: _voiceListening ? 'Listening' : 'Assistant',
-                      shortLabel: _voiceListening ? 'Live' : 'Voice',
-                      icon: _voiceListening ? Icons.mic : Icons.mic_none,
-                      tone:
-                          _voiceListening ? GlassTone.purple : GlassTone.orange,
-                      onPressed: () {
-                        if (!_voiceStarting) unawaited(_toggleVoice());
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    _RoundControl(
-                      label: 'Volume down',
-                      shortLabel: 'Vol−',
-                      icon: Icons.remove,
-                      onPressed: () => _send(RemoteKey.volumeDown),
-                    ),
-                    _RoundControl(
-                      label: 'Play or pause',
-                      shortLabel: 'Play',
-                      icon: Icons.play_arrow,
-                      onPressed: () => _send(RemoteKey.playPause),
-                    ),
-                    _RoundControl(
-                      label: 'Volume up',
-                      shortLabel: 'Vol+',
-                      icon: Icons.add,
-                      onPressed: () => _send(RemoteKey.volumeUp),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-              ],
+                  ),
+                  SizedBox(height: compact ? 10 : 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      iconButton(
+                        tooltip: 'Phone keyboard',
+                        icon: Icons.keyboard_rounded,
+                        color: _imeActive ? warningInk : iconInk,
+                        onPressed: _openKeyboard,
+                      ),
+                      iconButton(
+                        tooltip: 'Home',
+                        icon: Icons.home_rounded,
+                        onPressed: () => _send(RemoteKey.home),
+                      ),
+                      iconButton(
+                        tooltip: 'Back',
+                        icon: Icons.arrow_back_rounded,
+                        onPressed: () => _send(RemoteKey.back),
+                      ),
+                      iconButton(
+                        tooltip: 'Trackpad',
+                        icon: Icons.mouse_rounded,
+                        onPressed: () => _setMode(_RemoteMode.trackpad),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compact ? 10 : 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      verticalPill(
+                        topKey: const Key('vol-up'),
+                        topTooltip: 'Vol+',
+                        topIcon: Icons.add_rounded,
+                        bottomKey: const Key('vol-down'),
+                        bottomTooltip: 'Vol−',
+                        bottomIcon: Icons.remove_rounded,
+                        verticalLabel: 'VOL',
+                        onTop: () => _send(RemoteKey.volumeUp),
+                        onBottom: () => _send(RemoteKey.volumeDown),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                iconButton(
+                                  key: const Key('remote-mute'),
+                                  tooltip: 'Mute',
+                                  icon: Icons.volume_off_rounded,
+                                  color: warningInk,
+                                  width: 58,
+                                  height: 46,
+                                  onPressed: () => _send(RemoteKey.mute),
+                                ),
+                                const SizedBox(width: 10),
+                                iconButton(
+                                  key: const Key('remote-menu'),
+                                  tooltip: 'Menu',
+                                  icon: Icons.menu_rounded,
+                                  width: 58,
+                                  height: 46,
+                                  onPressed: () => _send(RemoteKey.menu),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            SoftButton(
+                              key: const Key('remote-voice'),
+                              tooltip: _voiceListening
+                                  ? 'Stop voice search'
+                                  : 'Voice search',
+                              semanticLabel: _voiceListening
+                                  ? 'Listening'
+                                  : 'Voice search',
+                              tone: _voiceListening
+                                  ? SoftTone.danger
+                                  : SoftTone.selected,
+                              borderRadius: BorderRadius.circular(16),
+                              constraints: const BoxConstraints(minHeight: 48),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              onPressed: _voiceStarting
+                                  ? null
+                                  : () => unawaited(_toggleVoice()),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (_voiceStarting)
+                                    SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: soft.foregroundFor(
+                                          SoftTone.selected,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Icon(
+                                      _voiceListening
+                                          ? Icons.mic_rounded
+                                          : Icons.mic_none_rounded,
+                                      size: 21,
+                                      color: soft.foregroundFor(
+                                        _voiceListening
+                                            ? SoftTone.danger
+                                            : SoftTone.selected,
+                                      ),
+                                    ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        _voiceListening ? 'Live' : 'Voice',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                          color: soft.foregroundFor(
+                                            _voiceListening
+                                                ? SoftTone.danger
+                                                : SoftTone.selected,
+                                          ),
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  iconButton(
+                                    key: const Key('media-previous'),
+                                    tooltip: 'Previous',
+                                    icon: Icons.skip_previous_rounded,
+                                    width: 52,
+                                    height: 44,
+                                    color: mutedInk,
+                                    onPressed: () =>
+                                        _send(RemoteKey.mediaPrevious),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  iconButton(
+                                    key: const Key('media-play-pause'),
+                                    tooltip: 'Play or pause',
+                                    icon: Icons.play_arrow_rounded,
+                                    width: 58,
+                                    height: 44,
+                                    iconSize: 24,
+                                    onPressed: () => _send(RemoteKey.playPause),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  iconButton(
+                                    key: const Key('media-next'),
+                                    tooltip: 'Next',
+                                    icon: Icons.skip_next_rounded,
+                                    width: 52,
+                                    height: 44,
+                                    color: mutedInk,
+                                    onPressed: () => _send(RemoteKey.mediaNext),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      verticalPill(
+                        topKey: const Key('channel-up'),
+                        topTooltip: 'Channel up',
+                        topIcon: Icons.keyboard_arrow_up_rounded,
+                        bottomKey: const Key('channel-down'),
+                        bottomTooltip: 'Channel down',
+                        bottomIcon: Icons.keyboard_arrow_down_rounded,
+                        centerIcon: Icons.tv_rounded,
+                        onTop: () => _send(RemoteKey.channelUp),
+                        onBottom: () => _send(RemoteKey.channelDown),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -958,7 +1508,10 @@ class _RemoteScreenState extends State<RemoteScreen>
             avatar: const Icon(Icons.screen_rotation, size: 18),
             label: const Text('Air flick'),
             selected: _gyroEnabled,
-            onSelected: (selected) => setState(() => _gyroEnabled = selected),
+            onSelected: (selected) {
+              Haptics.tap();
+              setState(() => _gyroEnabled = selected);
+            },
           )
         else
           Text(
@@ -1107,7 +1660,10 @@ class _RemoteScreenState extends State<RemoteScreen>
             avatar: const Icon(Icons.screen_rotation, size: 18),
             label: const Text('Air mouse'),
             selected: _gyroEnabled,
-            onSelected: (selected) => setState(() => _gyroEnabled = selected),
+            onSelected: (selected) {
+              Haptics.tap();
+              setState(() => _gyroEnabled = selected);
+            },
           )
         else
           Text(
@@ -1459,117 +2015,33 @@ class _GameButtonState extends State<_GameButton> {
   }
 }
 
-class _DirectionPad extends StatelessWidget {
-  const _DirectionPad({required this.onPress});
-
-  final ValueChanged<RemoteKey> onPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final buttons = <Widget>[
-      const SizedBox.shrink(),
-      _PadButton(
-          label: 'Up',
-          icon: Icons.keyboard_arrow_up,
-          onPressed: () => onPress(RemoteKey.dpadUp)),
-      const SizedBox.shrink(),
-      _PadButton(
-          label: 'Left',
-          icon: Icons.keyboard_arrow_left,
-          onPressed: () => onPress(RemoteKey.dpadLeft)),
-      _PadButton(
-          label: 'Select',
-          icon: Icons.circle,
-          onPressed: () => onPress(RemoteKey.dpadCenter),
-          filled: true),
-      _PadButton(
-          label: 'Right',
-          icon: Icons.keyboard_arrow_right,
-          onPressed: () => onPress(RemoteKey.dpadRight)),
-      const SizedBox.shrink(),
-      _PadButton(
-          label: 'Down',
-          icon: Icons.keyboard_arrow_down,
-          onPressed: () => onPress(RemoteKey.dpadDown)),
-      const SizedBox.shrink(),
-    ];
-
-    return SizedBox(
-      width: 252,
-      height: 252,
-      child: GridView.count(
-        crossAxisCount: 3,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        children: buttons,
-      ),
-    );
-  }
-}
-
-class _PadButton extends StatelessWidget {
-  const _PadButton({
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-    this.filled = false,
-  });
-
-  final String label;
-  final IconData icon;
-  final VoidCallback onPressed;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = LiquidGlassPalette.of(context);
-    final tone = filled ? GlassTone.purple : GlassTone.neutral;
-    return Center(
-      child: GlassButton(
-        tooltip: label,
-        semanticLabel: label,
-        tone: tone,
-        borderRadius: BorderRadius.circular(999),
-        constraints: const BoxConstraints.tightFor(width: 66, height: 66),
-        onPressed: onPressed,
-        child: Icon(
-          icon,
-          size: filled ? 20 : 34,
-          color: palette.foregroundFor(tone: tone),
-        ),
-      ),
-    );
-  }
-}
-
 class _RoundControl extends StatelessWidget {
   const _RoundControl({
     required this.label,
     required this.icon,
     required this.onPressed,
     this.shortLabel,
-    this.tone = GlassTone.neutral,
   });
 
   final String label;
   final String? shortLabel;
   final IconData icon;
   final VoidCallback onPressed;
-  final GlassTone tone;
 
   @override
   Widget build(BuildContext context) {
     final palette = LiquidGlassPalette.of(context);
-    final foreground = palette.foregroundFor(tone: tone);
+    final soft = SoftControlPalette.of(context);
+    const softTone = SoftTone.neutral;
+    final foreground = soft.foregroundFor(softTone);
     final displayLabel = shortLabel ?? label;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        GlassButton(
+        SoftButton(
           tooltip: label,
           semanticLabel: label,
-          tone: tone,
+          tone: softTone,
           borderRadius: BorderRadius.circular(999),
           constraints: const BoxConstraints.tightFor(width: 58, height: 58),
           onPressed: onPressed,
@@ -1586,12 +2058,155 @@ class _RoundControl extends StatelessWidget {
               softWrap: false,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: palette.text,
+                    color: palette.highContrast ? soft.hcInk : palette.text,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.2,
                   ),
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Owns its [TextEditingController] so the field is never disposed while the
+/// dialog route is still animating out.
+class _RenameTvDialog extends StatefulWidget {
+  const _RenameTvDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameTvDialog> createState() => _RenameTvDialogState();
+}
+
+class _RenameTvDialogState extends State<_RenameTvDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) {
+      setState(() => _errorText = 'Enter a name for the TV.');
+      return;
+    }
+    Haptics.tap();
+    Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename TV'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 32,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.done,
+        decoration: InputDecoration(
+          labelText: 'TV name',
+          hintText: 'Living room TV',
+          errorText: _errorText,
+        ),
+        onChanged: (_) {
+          if (_errorText != null) setState(() => _errorText = null);
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Haptics.tap();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Owns its pairing-code controller for clean dialog route teardown.
+class _PairingCodeDialog extends StatefulWidget {
+  const _PairingCodeDialog({required this.deviceName});
+
+  final String deviceName;
+
+  @override
+  State<_PairingCodeDialog> createState() => _PairingCodeDialogState();
+}
+
+class _PairingCodeDialogState extends State<_PairingCodeDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final code = _controller.text.trim();
+    if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(code)) {
+      setState(
+        () => _errorText = 'Enter the 6-character code shown on the TV.',
+      );
+      return;
+    }
+    Haptics.tap();
+    Navigator.of(context).pop(code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Pair ${widget.deviceName}'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 6,
+        keyboardType: TextInputType.text,
+        textCapitalization: TextCapitalization.characters,
+        textInputAction: TextInputAction.done,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
+        ],
+        decoration: InputDecoration(
+          labelText: 'Pairing code',
+          hintText: '6 hexadecimal characters',
+          errorText: _errorText,
+        ),
+        onChanged: (_) {
+          if (_errorText != null) setState(() => _errorText = null);
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Haptics.tap();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Pair'),
         ),
       ],
     );
