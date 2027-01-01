@@ -37,8 +37,10 @@ class MainActivity : FlutterActivity() {
     private val voiceEventsName = "tvremote/voice"
     private val systemMethodsName = "tvremote/system"
     private val castMethodsName = "tvremote/cast"
+    private val notificationMethodsName = "tvremote/notifications"
     private val micRequestCode = 4731
     private val pickMediaRequestCode = 4732
+    private val notificationRequestCode = 4733
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -58,10 +60,86 @@ class MainActivity : FlutterActivity() {
     }
     private var pendingMicResult: MethodChannel.Result? = null
     private var pendingPickResult: MethodChannel.Result? = null
+    private var pendingNotificationResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+
+        val notificationChannel = MethodChannel(messenger, notificationMethodsName)
+        TvRemoteNotificationBridge.methodChannel = notificationChannel
+        notificationChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestPermission" -> requestNotificationPermission(result)
+                "start" -> {
+                    val extras = call.arguments as? Map<*, *>
+                    val intent = Intent(this, TvRemoteNotificationService::class.java).apply {
+                        action = TvRemoteNotificationService.ACTION_UPDATE
+                        putExtra(
+                            TvRemoteNotificationService.EXTRA_NAME,
+                            extras?.get("name") as? String ?: "TV remote",
+                        )
+                        putExtra(
+                            TvRemoteNotificationService.EXTRA_CONNECTED,
+                            extras?.get("connected") as? Boolean ?: false,
+                        )
+                        val power = extras?.get("power") as? Boolean
+                        putExtra(TvRemoteNotificationService.EXTRA_POWER_KNOWN, power != null)
+                        power?.let { putExtra(TvRemoteNotificationService.EXTRA_POWER, it) }
+                        val muted = extras?.get("muted") as? Boolean
+                        putExtra(TvRemoteNotificationService.EXTRA_MUTED_KNOWN, muted != null)
+                        muted?.let { putExtra(TvRemoteNotificationService.EXTRA_MUTED, it) }
+                    }
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("NOTIFICATION_SERVICE", error.message, null)
+                    }
+                }
+                "update" -> {
+                    val extras = call.arguments as? Map<*, *>
+                    val intent = Intent(this, TvRemoteNotificationService::class.java).apply {
+                        action = TvRemoteNotificationService.ACTION_UPDATE
+                        extras?.get("name")?.let {
+                            putExtra(TvRemoteNotificationService.EXTRA_NAME, it as? String)
+                        }
+                        extras?.get("connected")?.let {
+                            putExtra(TvRemoteNotificationService.EXTRA_CONNECTED, it as? Boolean ?: false)
+                        }
+                        if (extras?.containsKey("power") == true) {
+                            val power = extras["power"] as? Boolean
+                            putExtra(TvRemoteNotificationService.EXTRA_POWER_KNOWN, power != null)
+                            power?.let {
+                                putExtra(TvRemoteNotificationService.EXTRA_POWER, it)
+                            }
+                        }
+                        if (extras?.containsKey("muted") == true) {
+                            val muted = extras["muted"] as? Boolean
+                            putExtra(TvRemoteNotificationService.EXTRA_MUTED_KNOWN, muted != null)
+                            muted?.let {
+                                putExtra(TvRemoteNotificationService.EXTRA_MUTED, it)
+                            }
+                        }
+                    }
+                    try {
+                        startService(intent)
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("NOTIFICATION_SERVICE", error.message, null)
+                    }
+                }
+                "stop" -> {
+                    stopService(Intent(this, TvRemoteNotificationService::class.java))
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         MethodChannel(messenger, networkChannelName)
             .setMethodCallHandler { call, result ->
@@ -322,11 +400,36 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationRequestCode) {
+            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            pendingNotificationResult?.success(granted)
+            pendingNotificationResult = null
+            return
+        }
         if (requestCode != micRequestCode) return
         val granted =
             grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         pendingMicResult?.success(granted)
         pendingMicResult = null
+    }
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        if (pendingNotificationResult != null) {
+            result.error("BUSY", "A notification permission request is pending.", null)
+            return
+        }
+        pendingNotificationResult = result
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            notificationRequestCode,
+        )
     }
 
     private fun startCapture(): Boolean {

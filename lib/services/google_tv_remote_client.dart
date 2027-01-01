@@ -38,9 +38,14 @@ class GoogleTvRemoteClient {
   static const _connectTimeout = Duration(seconds: 5);
   static const _flushTimeout = Duration(seconds: 4);
   static const _staleAfter = Duration(seconds: 20);
+  // Android TV Remote v2 servers send a ping every five seconds while the
+  // remote session is active. Three missed pings mean the socket is half-open
+  // or no longer being serviced, so surface that promptly to auto-reconnect.
+  static const _heartbeatTimeout = Duration(seconds: 16);
 
   final FlutterSecureStorage _storage;
   SecureSocket? _socket;
+  Timer? _heartbeatWatchdog;
   StreamSubscription<Uint8List>? _framesSub;
   TvDevice? _device;
   Future<void>? _connecting;
@@ -280,6 +285,7 @@ class GoogleTvRemoteClient {
       }
       _lastConnectionFailure = null;
       _setConnectionState(RemoteConnectionState.connected);
+      _startHeartbeatWatchdog(socket);
     } catch (error) {
       _lastConnectionFailure = error;
       if (_socket != null) await _closeSocket(error: '$error');
@@ -362,6 +368,8 @@ class GoogleTvRemoteClient {
   }
 
   Future<void> _closeSocket({String? error}) async {
+    _heartbeatWatchdog?.cancel();
+    _heartbeatWatchdog = null;
     final socket = _socket;
     _socket = null;
     final subscription = _framesSub;
@@ -391,6 +399,21 @@ class GoogleTvRemoteClient {
     _imeCounter = 0;
     _imeFieldCounter = 0;
     _setConnectionState(RemoteConnectionState.disconnected, error: error);
+  }
+
+  void _startHeartbeatWatchdog(SecureSocket socket) {
+    _heartbeatWatchdog?.cancel();
+    if ((_activeFeatures & GoogleTvProtocol.featurePing) == 0) return;
+    _heartbeatWatchdog = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!identical(_socket, socket)) {
+        _heartbeatWatchdog?.cancel();
+        _heartbeatWatchdog = null;
+        return;
+      }
+      if (DateTime.now().difference(_lastInboundAt) > _heartbeatTimeout) {
+        unawaited(_closeSocket(error: 'The TV heartbeat timed out.'));
+      }
+    });
   }
 
   void _setConnectionState(RemoteConnectionState state, {String? error}) {

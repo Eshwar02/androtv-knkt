@@ -21,6 +21,7 @@ import '../services/paired_tv_store.dart';
 import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
 import '../services/tv_name_store.dart';
+import '../services/tv_remote_notification.dart';
 import '../services/voice_input.dart';
 import '../ui/dock_selection_track.dart';
 import '../ui/tv_button.dart' as tv;
@@ -117,6 +118,8 @@ class _RemoteScreenState extends State<RemoteScreen>
   RemoteKey? _joystickDirection;
   final Set<RemoteKey> _heldGameKeys = {};
   bool _foreground = true;
+  bool _backgroundControlsActive = false;
+  bool _notificationServiceStarted = false;
   DateTime? _pausedAt;
 
   @override
@@ -128,6 +131,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       value: 1,
     );
     WidgetsBinding.instance.addObserver(this);
+    TvRemoteNotification.setActionHandler(_handleNotificationAction);
     _firstSession = _newSession(widget.remote);
     _activeSession = _firstSession;
     unawaited(_checkGyroscope());
@@ -150,6 +154,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       final changed = power != session.powerOn || muted != session.volumeMuted;
       session.powerOn = power;
       session.volumeMuted = muted;
+      if (changed) _syncBackgroundNotification();
       if (!identical(session, _activeSession)) return;
       if (changed) setState(() {});
       if (message.imeActive && !_imeActive) {
@@ -181,6 +186,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       session.powerOn = null;
       session.volumeMuted = null;
     }
+    if (identical(session, _activeSession)) _syncBackgroundNotification();
     if (state == RemoteConnectionState.connected) {
       session.autoReconnect = true;
       session.reconnectAttempt = 0;
@@ -196,7 +202,7 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   void _scheduleReconnect(_TvSession session) {
     if (session.reconnectTimer != null ||
-        !_foreground ||
+        (!_foreground && !_backgroundControlsActive) ||
         !session.autoReconnect ||
         session.device == null) {
       return;
@@ -206,7 +212,11 @@ class _RemoteScreenState extends State<RemoteScreen>
         delays[math.min(session.reconnectAttempt, delays.length - 1)];
     session.reconnectTimer = Timer(Duration(seconds: seconds), () {
       session.reconnectTimer = null;
-      if (!mounted || !_foreground || !session.autoReconnect) return;
+      if (!mounted ||
+          (!_foreground && !_backgroundControlsActive) ||
+          !session.autoReconnect) {
+        return;
+      }
       session.reconnectAttempt++;
       unawaited(_validateAndReconnect(session, force: true));
     });
@@ -233,7 +243,12 @@ class _RemoteScreenState extends State<RemoteScreen>
     final connected = await session.remote.validateConnection(
       staleAfter: force ? Duration.zero : const Duration(seconds: 45),
     );
-    if (!mounted || connected || !_foreground || !session.autoReconnect) return;
+    if (!mounted ||
+        connected ||
+        (!_foreground && !_backgroundControlsActive) ||
+        !session.autoReconnect) {
+      return;
+    }
     if (_requiresPairing(session.remote.lastConnectionFailure)) {
       session.cancelReconnect();
       final route = ModalRoute.of(context);
@@ -423,14 +438,16 @@ class _RemoteScreenState extends State<RemoteScreen>
         state == AppLifecycleState.hidden) {
       _foreground = false;
       _pausedAt ??= DateTime.now();
-      for (final session in _sessions.values) {
-        session.cancelReconnect();
-      }
+      _backgroundControlsActive = _selectedDevice != null;
+      _syncBackgroundNotification(start: true);
       _releaseGameplay();
       unawaited(_stopVoice());
       if (_presenterTimerRunning) _togglePresenterTimer();
     } else if (state == AppLifecycleState.resumed) {
       _foreground = true;
+      _backgroundControlsActive = false;
+      _notificationServiceStarted = false;
+      unawaited(TvRemoteNotification.stop());
       final pausedAt = _pausedAt;
       _pausedAt = null;
       final suspendedFor = pausedAt == null
@@ -444,6 +461,40 @@ class _RemoteScreenState extends State<RemoteScreen>
         ));
       }
     }
+  }
+
+  void _syncBackgroundNotification({bool start = false}) {
+    if (!_backgroundControlsActive || !mounted) return;
+    final device = _selectedDevice;
+    if (device == null) return;
+    final remote = _activeSession.remote;
+    final connected = remote.isConnected;
+    if (start || !_notificationServiceStarted) {
+      _notificationServiceStarted = true;
+      unawaited(TvRemoteNotification.start(
+        name: device.name,
+        connected: connected,
+        power: _activeSession.powerOn,
+        muted: _activeSession.volumeMuted,
+      ));
+      return;
+    }
+    unawaited(TvRemoteNotification.update(
+      name: device.name,
+      connected: connected,
+      power: _activeSession.powerOn,
+      muted: _activeSession.volumeMuted,
+    ));
+  }
+
+  Future<void> _handleNotificationAction(String action) async {
+    final key = switch (action) {
+      'power' => RemoteKey.power,
+      'mute' => RemoteKey.mute,
+      'playPause' => RemoteKey.playPause,
+      _ => null,
+    };
+    if (key != null) await _sendPadKey(key);
   }
 
   Future<void> _sendPadKey(RemoteKey key) async {
@@ -719,6 +770,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       }
       session.autoReconnect = true;
       await PairedTvStore.remember(device);
+      unawaited(TvRemoteNotification.requestPermission());
       if (mounted) {
         setState(() {});
         _showMessage('Connected to ${device.name}.');
@@ -906,6 +958,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(TvRemoteNotification.stop());
     _releaseGameplay();
     _voiceTimeout?.cancel();
     _presenterTicker?.cancel();
