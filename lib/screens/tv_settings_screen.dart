@@ -509,15 +509,29 @@ class _TvPickerSheetState extends State<TvPickerSheet> {
                       onPressed: () => Navigator.pop(context, device),
                       child: ListTile(
                         leading: Icon(widget.iconFor(device.host)),
-                        title: Text(device.name),
+                        title: Text(
+                          device.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         subtitle: Text(connected
                             ? (active ? 'Connected · active TV' : 'Connected')
                             : _saved.contains(device.host)
-                                ? 'Paired · ${device.host}'
-                                : device.host),
-                        trailing: Icon(connected
-                            ? Icons.settings_outlined
-                            : Icons.add_link_rounded),
+                                ? 'Paired'
+                                : 'Available'),
+                        trailing: IconButton(
+                          tooltip: connected
+                              ? 'Settings for ${device.name}'
+                              : 'Connect to ${device.name}',
+                          onPressed: () => Navigator.pop(context, device),
+                          icon: Icon(connected
+                              ? Icons.settings_outlined
+                              : Icons.add_link_rounded),
+                        ),
                       ),
                     );
                   },
