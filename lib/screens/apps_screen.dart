@@ -66,19 +66,6 @@ class _ChannelsPanelState extends State<ChannelsPanel> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _launch(TvApp app) async {
-    if (!widget.remote.isConnected) {
-      _showMessage('Connect to your TV before opening apps.');
-      return;
-    }
-    try {
-      await widget.remote.launchApp(app.target);
-      if (mounted) _showMessage('Opening ${app.name} on the TV…');
-    } catch (error) {
-      _showMessage('Could not open ${app.name}: $error');
-    }
-  }
-
   Future<void> _openAllApps() async {
     if (!widget.remote.isConnected) {
       _showMessage('Connect to your TV before opening apps.');
@@ -118,23 +105,15 @@ class _ChannelsPanelState extends State<ChannelsPanel> {
               return RemoteButton(
                 label: app.name,
                 color: active ? theme.colorScheme.primaryContainer : null,
-                onPressed: () => unawaited(_launch(app)),
+                onPressed: () =>
+                    unawaited(launchTvApp(context, widget.remote, app)),
                 radius: 17,
                 child: Padding(
                   padding: const EdgeInsets.all(5),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: app.color.withValues(alpha: 0.14),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(7),
-                          child: Icon(app.icon, color: app.color, size: 19),
-                        ),
-                      ),
+                      TvAppIcon(app: app, size: 38),
                       const SizedBox(height: 4),
                       Flexible(
                         child: Text(
@@ -197,3 +176,25 @@ const _featuredNames = [
   'Plex',
   'Google TV',
 ];
+
+Future<void> launchTvApp(
+  BuildContext context,
+  GoogleTvRemoteClient remote,
+  TvApp app,
+) async {
+  String message;
+  if (!remote.isConnected) {
+    message = 'Connect to your TV before opening apps.';
+  } else {
+    try {
+      await remote.launchApp(app.target);
+      message = 'Opening ${app.name} on the TV…';
+    } catch (error) {
+      message = 'Could not open ${app.name}: $error';
+    }
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}

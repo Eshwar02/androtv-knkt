@@ -10,6 +10,7 @@ import 'package:tvremote/services/google_tv_protocol.dart';
 import 'package:tvremote/services/google_tv_remote_client.dart';
 import 'package:tvremote/services/tv_discovery.dart';
 import 'package:tvremote/ui/liquid_glass.dart';
+import 'package:tvremote/ui/remote_panels.dart';
 
 class _FakeDiscovery extends TvDiscovery {
   _FakeDiscovery(this.devices);
@@ -109,7 +110,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('TV Remote'), findsOneWidget);
+    expect(find.text('Taprol'), findsOneWidget);
+    expect(find.text('Phone keyboard'), findsNothing);
     expect(find.byKey(const Key('remote-voice')), findsOneWidget);
     expect(find.byKey(const Key('remote-power')), findsOneWidget);
     expect(find.byKey(const Key('vol-up')), findsOneWidget);
@@ -142,15 +144,25 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('TV Remote'), findsOneWidget);
+      expect(find.text('Taprol'), findsOneWidget);
       expect(find.byKey(const Key('remote-power')), findsOneWidget);
       expect(find.byKey(const Key('remote-voice')), findsOneWidget);
       await tester.tap(find.text('Control'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('media-play-pause')), findsOneWidget);
-      await tester.tap(find.text('Channels'));
+      await tester.fling(
+        find.byType(RemoteKeypadPanel),
+        const Offset(-200, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('media-play-pause')), findsOneWidget);
+      await tester.tap(find.text('Apps'));
       await tester.pumpAndSettle();
       expect(find.text('Netflix'), findsOneWidget);
+      expect(find.text('Control').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Remote'));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
   });
@@ -375,7 +387,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Rename TV'));
+    await tester.tap(find.byTooltip('Remote tools'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename TV'));
     await tester.pumpAndSettle();
     expect(find.text('Rename TV'), findsOneWidget);
 

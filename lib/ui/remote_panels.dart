@@ -1,217 +1,243 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../services/google_tv_protocol.dart';
-import 'haptics.dart';
+import 'glass_button.dart';
+import 'remote_glass.dart';
 
-/// An accessible control with one light haptic per activation.
-class RemoteButton extends StatelessWidget {
+// Keep existing controls and layouts on the same glass implementation.
+class RemoteButton extends GlassButton {
   const RemoteButton({
-    required this.label,
-    required this.onPressed,
-    required this.child,
-    this.onLongPress,
-    this.color,
-    this.ink,
-    this.radius = 20,
+    required super.label,
+    required super.onPressed,
+    required super.child,
+    super.onLongPress,
+    Color? color,
+    super.ink,
+    super.radius,
+    super.circular,
+    super.flat,
     super.key,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-  final VoidCallback? onLongPress;
-  final Widget child;
-  final Color? color;
-  final Color? ink;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final callback = onPressed;
-    final secondary = onLongPress;
-    return Tooltip(
-      message: label,
-      excludeFromSemantics: true,
-      child: Semantics(
-        label: label,
-        child: FilledButton(
-          onPressed: callback == null
-              ? null
-              : () {
-                  Haptics.tap();
-                  callback();
-                },
-          onLongPress: secondary == null
-              ? null
-              : () {
-                  Haptics.tap();
-                  secondary();
-                },
-          style: FilledButton.styleFrom(
-            enableFeedback: false,
-            backgroundColor: color ?? scheme.surface,
-            foregroundColor: ink ?? scheme.onSurface,
-            minimumSize: const Size(44, 44),
-            padding: EdgeInsets.zero,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(radius),
-            ),
-          ),
-          child: ExcludeSemantics(child: child),
-        ),
-      ),
-    );
-  }
+  }) : super(tint: color);
 }
 
 class RemoteButtonsPanel extends StatelessWidget {
   const RemoteButtonsPanel({
     required this.onKey,
-    required this.onKeyboard,
     required this.onVoice,
     required this.voiceListening,
-    required this.keyboardActive,
+    required this.modeSelector,
+    required this.shortcuts,
     super.key,
   });
 
   final ValueChanged<RemoteKey> onKey;
-  final VoidCallback onKeyboard;
   final VoidCallback? onVoice;
   final bool voiceListening;
-  final bool keyboardActive;
+  final Widget modeSelector;
+  final Widget shortcuts;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    Widget keyButton(String label, IconData icon, RemoteKey command,
-        {Key? key, Color? ink}) {
-      return RemoteButton(
-        key: key,
-        label: label,
-        onPressed: () => onKey(command),
-        ink: ink,
-        child: Icon(icon, size: 22),
-      );
-    }
+    Widget command(String label, String icon, RemoteKey code, {Key? key}) =>
+        RemoteButton(
+          key: key,
+          label: label,
+          onPressed: () => onKey(code),
+          circular: true,
+          child: ControlIcon(icon, size: 21),
+        );
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final gap = constraints.maxHeight >= 520 ? 22.0 : 12.0;
-        final padSize = (constraints.maxHeight - 252 - gap * 2)
-            .clamp(176.0, 272.0)
-            .clamp(0.0, constraints.maxWidth)
+        final width = constraints.maxWidth;
+        final gap = constraints.maxHeight > 520 ? 18.0 : 12.0;
+        final side = (width * 0.15).clamp(44.0, 58.0).toDouble();
+        final middle = (width - 2 * side - 16).clamp(0.0, 250.0).toDouble();
+        final dial = (constraints.maxHeight * 0.45)
+            .clamp(164.0, 250.0)
+            .clamp(0.0, middle)
             .toDouble();
-        return SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            children: [
-              _KeyRow(children: [
-                keyButton(
-                    'Power', Icons.power_settings_new_rounded, RemoteKey.power,
-                    key: const Key('remote-power'), ink: colors.error),
-                keyButton('TV input', Icons.input_rounded, RemoteKey.tvInput,
-                    key: const Key('tv-av')),
-                keyButton('Home', Icons.home_rounded, RemoteKey.home),
-                keyButton('Menu', Icons.menu_rounded, RemoteKey.menu,
-                    key: const Key('remote-menu')),
-              ]),
-              SizedBox(height: gap),
-              _DirectionDial(size: padSize, onKey: onKey),
-              SizedBox(height: gap),
-              SizedBox(
-                height: 172,
+        return ListView(
+          key: const PageStorageKey('remote-buttons'),
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 14),
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: gap * 0.45),
+              child: SizedBox(
+                height: dial >= 116 ? dial : 116,
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(
-                      child: _Rocker(
-                        label: 'Vol',
-                        increase: keyButton(
-                            'Volume up', Icons.add_rounded, RemoteKey.volumeUp,
-                            key: const Key('vol-up')),
-                        decrease: keyButton('Volume down', Icons.remove_rounded,
-                            RemoteKey.volumeDown,
-                            key: const Key('vol-down')),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 3,
+                    SizedBox(
+                      width: side,
                       child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _KeyRow(children: [
-                            keyButton(
-                                'Info', Icons.info_outline, RemoteKey.info),
-                            keyButton('TV settings', Icons.settings_outlined,
-                                RemoteKey.settings),
-                          ]),
-                          const SizedBox(height: 8),
-                          _KeyRow(children: [
-                            keyButton('Mute', Icons.volume_off_rounded,
-                                RemoteKey.mute,
-                                key: const Key('remote-mute')),
-                            RemoteButton(
-                              key: const Key('remote-voice'),
-                              label: voiceListening
-                                  ? 'Stop voice search'
-                                  : 'Voice search',
-                              onPressed: onVoice,
-                              ink: voiceListening ? colors.error : null,
-                              child: Icon(voiceListening
-                                  ? Icons.mic_rounded
-                                  : Icons.mic_none_rounded),
-                            ),
-                          ]),
-                          const SizedBox(height: 8),
-                          _KeyRow(children: [
-                            keyButton(
-                                'Back', Icons.undo_rounded, RemoteKey.back),
-                            RemoteButton(
-                              label: 'Exit',
-                              onPressed: () => onKey(RemoteKey.exit),
-                              child: const Text('Exit'),
-                            ),
-                          ]),
+                          SizedBox.square(
+                            dimension: side,
+                            child: command(
+                                'TV settings', 'settings', RemoteKey.settings),
+                          ),
+                          SizedBox.square(
+                            dimension: side,
+                            child: command('Exit', 'x', RemoteKey.exit),
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _Rocker(
-                        label: 'Ch',
-                        increase: keyButton(
-                            'Channel up',
-                            Icons.keyboard_arrow_up_rounded,
-                            RemoteKey.channelUp,
-                            key: const Key('channel-up')),
-                        decrease: keyButton(
-                            'Channel down',
-                            Icons.keyboard_arrow_down_rounded,
-                            RemoteKey.channelDown,
-                            key: const Key('channel-down')),
+                    _DirectionDial(size: dial, onKey: onKey),
+                    SizedBox(
+                      width: side,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          SizedBox.square(
+                            dimension: side,
+                            child: command(
+                                'TV input', 'monitor-play', RemoteKey.tvInput,
+                                key: const Key('tv-av')),
+                          ),
+                          SizedBox.square(
+                            dimension: side,
+                            child: command('TV menu', 'list', RemoteKey.menu,
+                                key: const Key('remote-menu')),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-              Align(
-                alignment: Alignment.center,
-                child: TextButton.icon(
-                  onPressed: () {
-                    Haptics.tap();
-                    onKeyboard();
-                  },
-                  style: TextButton.styleFrom(enableFeedback: false),
-                  icon: Icon(keyboardActive
-                      ? Icons.keyboard_alt
-                      : Icons.keyboard_outlined),
-                  label: const Text('Phone keyboard'),
-                ),
-              ),
-            ],
-          ),
+            ),
+            SizedBox(height: gap),
+            modeSelector,
+            SizedBox(height: gap),
+            RemoteUtilityControls(
+              onKey: onKey,
+              onVoice: onVoice,
+              voiceListening: voiceListening,
+              showVoice: true,
+            ),
+            SizedBox(height: gap),
+            shortcuts,
+          ],
         );
       },
+    );
+  }
+}
+
+class RemoteUtilityControls extends StatelessWidget {
+  const RemoteUtilityControls({
+    required this.onKey,
+    this.onVoice,
+    this.voiceListening = false,
+    this.showVoice = false,
+    super.key,
+  });
+
+  final ValueChanged<RemoteKey> onKey;
+  final VoidCallback? onVoice;
+  final bool voiceListening;
+  final bool showVoice;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    Widget command(
+      String label,
+      String icon,
+      RemoteKey code, {
+      Key? key,
+      bool circular = true,
+      bool flat = false,
+    }) =>
+        RemoteButton(
+          key: key,
+          label: label,
+          onPressed: () => onKey(code),
+          circular: circular,
+          flat: flat,
+          radius: 26,
+          child: ControlIcon(icon, size: 21),
+        );
+
+    return Align(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 328),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final side =
+                (constraints.maxWidth * 0.175).clamp(44.0, 58.0).toDouble();
+            return SizedBox(
+              height: side * 2 + 10,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: side,
+                    child: _Rocker(
+                      label: 'VOL',
+                      increase: command('Volume up', 'plus', RemoteKey.volumeUp,
+                          key: const Key('vol-up'), flat: true),
+                      decrease: command(
+                          'Volume down', 'minus', RemoteKey.volumeDown,
+                          key: const Key('vol-down'), flat: true),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _KeyRow(diameter: side, children: [
+                          command('Home', 'home', RemoteKey.home),
+                          command('Play or pause', 'play', RemoteKey.playPause),
+                        ]),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: showVoice
+                              ? _KeyRow(diameter: side, children: [
+                                  command('Back', 'rotate-ccw', RemoteKey.back),
+                                  RemoteButton(
+                                    key: const Key('remote-voice'),
+                                    label: voiceListening
+                                        ? 'Stop voice search'
+                                        : 'Voice search',
+                                    onPressed: onVoice,
+                                    circular: true,
+                                    ink: voiceListening ? colors.error : null,
+                                    child: const ControlIcon('mic', size: 21),
+                                  ),
+                                ])
+                              : command('Back', 'rotate-ccw', RemoteKey.back,
+                                  circular: false),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: side,
+                    child: _Rocker(
+                      label: 'CH',
+                      increase: command(
+                          'Channel up', 'chevron-up', RemoteKey.channelUp,
+                          key: const Key('channel-up'), flat: true),
+                      decrease: command(
+                          'Channel down', 'chevron-down', RemoteKey.channelDown,
+                          key: const Key('channel-down'), flat: true),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -226,78 +252,69 @@ class _DirectionDial extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     const directions = [
-      (
-        'Up',
-        'dpad-up',
-        Alignment.topCenter,
-        Icons.arrow_drop_up,
-        RemoteKey.dpadUp
-      ),
+      ('Up', 'dpad-up', Alignment.topCenter, 'chevron-up', RemoteKey.dpadUp),
       (
         'Left',
         'dpad-left',
         Alignment.centerLeft,
-        Icons.arrow_left,
+        'chevron-left',
         RemoteKey.dpadLeft
       ),
       (
         'Right',
         'dpad-right',
         Alignment.centerRight,
-        Icons.arrow_right,
+        'chevron-right',
         RemoteKey.dpadRight
       ),
       (
         'Down',
         'dpad-down',
         Alignment.bottomCenter,
-        Icons.arrow_drop_down,
+        'chevron-down',
         RemoteKey.dpadDown
       ),
     ];
-    final target = (size * 0.31).clamp(44.0, 66.0).toDouble();
-    return Container(
-      width: size,
-      height: size,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: colors.surface,
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: Stack(
-        children: [
-          for (final (label, id, alignment, icon, command) in directions)
-            Align(
-              alignment: alignment,
+    final target = (size * 0.29).clamp(34.0, 64.0).toDouble();
+    return SizedBox.square(
+      dimension: size,
+      child: RemoteGlassSurface(
+        radius: size * 0.5,
+        padding: EdgeInsets.all(size >= 165 ? 7 : 2),
+        child: Stack(
+          children: [
+            for (final (label, id, alignment, icon, command) in directions)
+              Align(
+                alignment: alignment,
+                child: SizedBox.square(
+                  dimension: target,
+                  child: RemoteButton(
+                    key: Key(id),
+                    label: label,
+                    onPressed: () => onKey(command),
+                    flat: true,
+                    circular: true,
+                    child: ControlIcon(icon, size: 28),
+                  ),
+                ),
+              ),
+            Center(
               child: SizedBox.square(
-                dimension: target,
+                dimension: size * 0.34,
                 child: RemoteButton(
-                  key: Key(id),
-                  label: label,
-                  onPressed: () => onKey(command),
-                  color: Colors.transparent,
-                  radius: target / 2,
-                  child: Icon(icon, size: 28),
+                  key: const Key('dpad-ok'),
+                  label: 'OK',
+                  onPressed: () => onKey(RemoteKey.dpadCenter),
+                  color: colors.primaryContainer,
+                  ink: colors.onPrimaryContainer,
+                  circular: true,
+                  child: const Text('OK',
+                      style: TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ),
             ),
-          Center(
-            child: SizedBox.square(
-              dimension: size * 0.34,
-              child: RemoteButton(
-                key: const Key('dpad-ok'),
-                label: 'OK',
-                onPressed: () => onKey(RemoteKey.dpadCenter),
-                color: colors.primaryContainer,
-                ink: colors.onPrimaryContainer,
-                radius: size / 2,
-                child: const Text('OK',
-                    style: TextStyle(fontWeight: FontWeight.w800)),
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -316,13 +333,9 @@ class _Rocker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: colors.outlineVariant),
-      ),
+    return RemoteGlassSurface(
+      radius: 30,
+      padding: const EdgeInsets.all(3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -331,7 +344,7 @@ class _Rocker extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(label, style: Theme.of(context).textTheme.labelLarge),
+              child: Text(label, style: Theme.of(context).textTheme.labelSmall),
             ),
           ),
           Expanded(child: decrease),
@@ -342,9 +355,10 @@ class _Rocker extends StatelessWidget {
 }
 
 class RemoteKeypadPanel extends StatelessWidget {
-  const RemoteKeypadPanel({required this.onKey, super.key});
+  const RemoteKeypadPanel({required this.onKey, this.footer, super.key});
 
   final ValueChanged<RemoteKey> onKey;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -381,22 +395,16 @@ class RemoteKeypadPanel extends StatelessWidget {
     const media = [
       (
         'Rewind',
-        Icons.fast_rewind_rounded,
+        'rewind',
         RemoteKey.mediaRewind,
         RemoteKey.mediaPrevious,
         'media-previous'
       ),
-      ('Stop', Icons.stop_rounded, RemoteKey.mediaStop, null, 'media-stop'),
-      (
-        'Play or pause',
-        Icons.play_arrow_rounded,
-        RemoteKey.playPause,
-        null,
-        'media-play-pause'
-      ),
+      ('Stop', 'stop-circle', RemoteKey.mediaStop, null, 'media-stop'),
+      ('Play or pause', 'play', RemoteKey.playPause, null, 'media-play-pause'),
       (
         'Fast forward',
-        Icons.fast_forward_rounded,
+        'fast-forward',
         RemoteKey.mediaFastForward,
         RemoteKey.mediaNext,
         'media-next'
@@ -416,7 +424,9 @@ class RemoteKeypadPanel extends StatelessWidget {
                     label: '$letter · $name',
                     onPressed: () => onKey(command),
                     color: color,
-                    ink: letter == 'B' ? const Color(0xFF311F00) : Colors.white,
+                    ink: dark
+                        ? Color.lerp(color, Colors.white, 0.72)
+                        : Color.lerp(color, Colors.black, 0.36),
                     child: Text(letter,
                         style: const TextStyle(fontWeight: FontWeight.w800)),
                   ),
@@ -466,9 +476,13 @@ class RemoteKeypadPanel extends StatelessWidget {
                         : '$label · Hold for ${hold == RemoteKey.mediaPrevious ? 'previous' : 'next'}',
                     onPressed: () => onKey(command),
                     onLongPress: hold == null ? null : () => onKey(hold),
-                    child: Icon(icon, size: 22),
+                    child: ControlIcon(icon, size: 22),
                   ),
               ]),
+              if (footer case final content?) ...[
+                const SizedBox(height: 18),
+                content,
+              ],
             ],
           ),
         );
@@ -478,22 +492,44 @@ class RemoteKeypadPanel extends StatelessWidget {
 }
 
 class _KeyRow extends StatelessWidget {
-  const _KeyRow({required this.children, this.height = 52});
+  const _KeyRow({required this.children, this.height = 52, this.diameter});
 
   final List<Widget> children;
   final double height;
+  final double? diameter;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: height,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var index = 0; index < children.length; index++) ...[
-              if (index > 0) const SizedBox(width: 10),
-              Expanded(child: children[index]),
-            ],
-          ],
+  Widget build(BuildContext context) {
+    final circleSize = diameter;
+    if (circleSize != null) {
+      return SizedBox(
+        height: circleSize,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final size =
+                math.min(circleSize, constraints.maxWidth / children.length);
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final button in children)
+                  SizedBox.square(dimension: size, child: button),
+              ],
+            );
+          },
         ),
       );
+    }
+    return SizedBox(
+      height: height,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var index = 0; index < children.length; index++) ...[
+            if (index > 0) const SizedBox(width: 10),
+            Expanded(child: children[index]),
+          ],
+        ],
+      ),
+    );
+  }
 }

@@ -5,7 +5,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_brand.dart';
 import '../app_settings.dart';
+import '../data/tv_apps.dart';
 import '../input/game_joystick.dart';
 import '../input/input_pad.dart';
 import '../input/presenter_pad.dart';
@@ -20,33 +22,38 @@ import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
 import '../services/tv_name_store.dart';
 import '../services/voice_input.dart';
+import '../ui/glass_button.dart' as glass;
 import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
 import '../ui/remote_controls.dart';
+import '../ui/remote_glass.dart';
 import '../ui/remote_panels.dart';
 import 'apps_screen.dart';
 import 'cast_screen.dart';
 import 'keyboard_screen.dart';
+import 'tv_settings_screen.dart';
 
 enum _RemoteMode { buttons, trackpad, presenter, games }
 
 enum _RemoteTab {
-  remote('Remote', Icons.settings_remote_rounded),
-  control('Control', Icons.dialpad_rounded),
-  channels('Channels', Icons.live_tv_rounded);
+  remote('Remote', 'smartphone'),
+  control('Control', 'grid-3x3'),
+  apps('Apps', 'layout-grid'),
+  cast('Cast', 'cast');
 
   const _RemoteTab(this.label, this.icon);
   final String label;
-  final IconData icon;
+  final String icon;
 }
 
-enum _RemoteTool { find, cast, appearance }
+enum _RemoteTool { find, rename, keyboard, info, appearance }
 
 class RemoteScreen extends StatefulWidget {
   const RemoteScreen({
     required this.settings,
     this.discovery,
     this.remote,
+    this.createRemote,
     this.autoDiscover,
     this.initialDiscovery,
     super.key,
@@ -57,6 +64,7 @@ class RemoteScreen extends StatefulWidget {
   /// Optional overrides used by tests.
   final TvDiscovery? discovery;
   final GoogleTvRemoteClient? remote;
+  final GoogleTvRemoteClient Function()? createRemote;
 
   /// Defaults to true on Android, where the app runs and mDNS is available.
   final bool? autoDiscover;
@@ -71,14 +79,20 @@ class RemoteScreen extends StatefulWidget {
 class _RemoteScreenState extends State<RemoteScreen>
     with WidgetsBindingObserver {
   late final TvDiscovery _discovery = widget.discovery ?? TvDiscovery();
-  late final GoogleTvRemoteClient _remote =
-      widget.remote ?? GoogleTvRemoteClient();
-  late final bool _ownsRemote = widget.remote == null;
+  late final _TvSession _firstSession;
+  late _TvSession _activeSession;
+  final _sessions = <String, _TvSession>{};
+  final _profiles = <String, TvProfile>{};
+  GoogleTvRemoteClient get _remote => _activeSession.remote;
+  TvDevice? get _selectedDevice => _activeSession.device;
+  bool _connecting = false;
+  bool _pickerOpen = false;
+  Future<List<TvDevice>>? _discoveryInFlight;
+  List<TvDevice> _discovered = const [];
   final _sensor = SensorInput();
   final _voice = VoiceInput();
   final _cast = CastController();
   late final Stream<GyroSample> _gyroStream = _sensor.gyroscope();
-  TvDevice? _selectedDevice;
   bool _isScanning = false;
   bool _pairingInProgress = false;
   _RemoteMode _mode = _RemoteMode.buttons;
@@ -88,29 +102,49 @@ class _RemoteScreenState extends State<RemoteScreen>
   DateTime _lastInputHint = DateTime.fromMillisecondsSinceEpoch(0);
   bool _voiceListening = false;
   bool _voiceStarting = false;
-  StreamSubscription<Uint8List>? _voiceSubscription;
+  StreamSubscription<void>? _voiceSubscription;
+  GoogleTvRemoteClient? _voiceRemote;
+  Future<void> _voiceWrite = Future<void>.value();
+  bool _voiceStopping = false;
   Timer? _voiceTimeout;
   bool _presenterTimerRunning = false;
   Duration _presenterElapsed = Duration.zero;
   Timer? _presenterTicker;
-  StreamSubscription<IncomingTvMessage>? _incomingSub;
   bool _imeActive = false;
   String? _lastAutoKeyboardKey;
   RemoteKey? _joystickDirection;
   final Set<RemoteKey> _heldGameKeys = {};
-  StreamSubscription<RemoteConnectionState>? _connectionSub;
-  Timer? _reconnectTimer;
-  int _reconnectAttempt = 0;
   bool _foreground = true;
-  bool _autoReconnect = false;
   DateTime? _pausedAt;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _incomingSub = _remote.incomingMessages.listen((message) {
+    _firstSession = _newSession(widget.remote);
+    _activeSession = _firstSession;
+    unawaited(_checkGyroscope());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final autoDiscover = widget.initialDiscovery != null ||
+          (widget.autoDiscover ?? Platform.isAndroid);
+      if (autoDiscover) unawaited(_scanAtStartup());
+    });
+  }
+
+  _TvSession _newSession([GoogleTvRemoteClient? supplied]) {
+    final remote =
+        supplied ?? widget.createRemote?.call() ?? GoogleTvRemoteClient();
+    final session = _TvSession(remote, ownsClient: supplied == null);
+    session.incoming = remote.incomingMessages.listen((message) {
+      if (!mounted) return;
+      final power = message.powerOn ?? session.powerOn;
+      final muted = message.volumeMuted ?? session.volumeMuted;
+      final changed = power != session.powerOn || muted != session.volumeMuted;
+      session.powerOn = power;
+      session.volumeMuted = muted;
+      if (!identical(session, _activeSession)) return;
+      if (changed) setState(() {});
       if (message.imeActive && !_imeActive) {
         setState(() => _imeActive = true);
       }
@@ -119,73 +153,56 @@ class _RemoteScreenState extends State<RemoteScreen>
       if (key == _lastAutoKeyboardKey) return;
       _lastAutoKeyboardKey = key;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_remote.isConnected) return;
+        if (!mounted ||
+            !identical(session, _activeSession) ||
+            !remote.isConnected) {
+          return;
+        }
         final route = ModalRoute.of(context);
         if (route != null && route.isCurrent) _openKeyboard();
       });
     });
-    _connectionSub = _remote.connectionStream.listen(_onConnectionChanged);
-    unawaited(_checkGyroscope());
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final autoDiscover = widget.initialDiscovery != null ||
-          (widget.autoDiscover ?? Platform.isAndroid);
-      if (autoDiscover) unawaited(_scanForTvs(automatic: true));
-    });
+    session.connection = remote.connectionStream.listen(
+      (state) => _onConnectionChanged(session, state),
+    );
+    return session;
   }
 
-  void _onConnectionChanged(RemoteConnectionState state) {
+  void _onConnectionChanged(_TvSession session, RemoteConnectionState state) {
     if (!mounted) return;
+    if (state != RemoteConnectionState.connected) {
+      session.powerOn = null;
+      session.volumeMuted = null;
+    }
     if (state == RemoteConnectionState.connected) {
-      _autoReconnect = true;
-      _reconnectAttempt = 0;
-      _cancelReconnectTimer();
-    } else if (state == RemoteConnectionState.disconnected &&
-        _autoReconnect &&
-        _foreground &&
-        _selectedDevice != null) {
-      _scheduleReconnect();
+      session.autoReconnect = true;
+      session.reconnectAttempt = 0;
+      session.cancelReconnect();
+    } else if (state == RemoteConnectionState.disconnected) {
+      _scheduleReconnect(session);
+      if (identical(session, _activeSession) && _voiceListening) {
+        unawaited(_stopVoice());
+      }
     }
     setState(() {});
   }
 
-  void _cancelReconnectTimer() {
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
-  }
-
-  void _scheduleReconnect() {
-    if (_reconnectTimer != null ||
+  void _scheduleReconnect(_TvSession session) {
+    if (session.reconnectTimer != null ||
         !_foreground ||
-        !_autoReconnect ||
-        _selectedDevice == null) {
+        !session.autoReconnect ||
+        session.device == null) {
       return;
     }
     const delays = [1, 2, 4, 8, 12];
-    final seconds = delays[math.min(_reconnectAttempt, delays.length - 1)];
-    _reconnectTimer = Timer(Duration(seconds: seconds), () {
-      _reconnectTimer = null;
-      if (!mounted || !_foreground || !_autoReconnect) return;
-      _reconnectAttempt = math.min(_reconnectAttempt + 1, delays.length - 1);
-      unawaited(_attemptReconnect());
+    final seconds =
+        delays[math.min(session.reconnectAttempt, delays.length - 1)];
+    session.reconnectTimer = Timer(Duration(seconds: seconds), () {
+      session.reconnectTimer = null;
+      if (!mounted || !_foreground || !session.autoReconnect) return;
+      session.reconnectAttempt++;
+      unawaited(_validateAndReconnect(session, force: true));
     });
-  }
-
-  Future<void> _attemptReconnect() async {
-    final device = _selectedDevice;
-    if (device == null) return;
-    final ok = await _remote.ensureConnected();
-    if (ok || !mounted) return;
-    if (_requiresPairing(_remote.lastConnectionFailure)) {
-      _cancelReconnectTimer();
-      if (!_pairingInProgress) {
-        await _pairWithTv(device);
-      }
-      return;
-    }
-    if (mounted && _foreground && _autoReconnect) {
-      _scheduleReconnect();
-    }
   }
 
   static bool _requiresPairing(Object? failure) =>
@@ -193,29 +210,30 @@ class _RemoteScreenState extends State<RemoteScreen>
       failure is HandshakeException ||
       failure is TlsException;
 
-  Future<void> _handlePairingRequired() async {
-    final device = _selectedDevice;
+  Future<void> _handlePairingRequired(_TvSession session) async {
+    final device = session.device;
     if (device == null) {
       _hintInputOnce('Find and pair with a TV before using the remote.');
       return;
     }
-    if (_pairingInProgress) return;
-    _cancelReconnectTimer();
-    await _pairWithTv(device);
+    if (_pairingInProgress || !identical(session, _activeSession)) return;
+    session.cancelReconnect();
+    await _pairWithTv(session, device);
   }
 
-  Future<void> _validateAndReconnect({bool force = false}) async {
-    final connected = await _remote.validateConnection(
+  Future<void> _validateAndReconnect(_TvSession session,
+      {required bool force}) async {
+    final connected = await session.remote.validateConnection(
       staleAfter: force ? Duration.zero : const Duration(seconds: 45),
     );
-    if (!mounted) return;
-    if (connected) return;
-    if (!_foreground || !_autoReconnect) return;
-    if (_requiresPairing(_remote.lastConnectionFailure)) {
-      await _handlePairingRequired();
+    if (!mounted || connected || !_foreground || !session.autoReconnect) return;
+    if (_requiresPairing(session.remote.lastConnectionFailure)) {
+      session.cancelReconnect();
+      final route = ModalRoute.of(context);
+      if (route?.isCurrent ?? true) await _handlePairingRequired(session);
       return;
     }
-    _scheduleReconnect();
+    _scheduleReconnect(session);
   }
 
   Future<void> _checkGyroscope() async {
@@ -226,7 +244,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   void _setMode(_RemoteMode mode) {
     if (_mode == mode) return;
     if (_mode == _RemoteMode.games) _releaseGameplay();
-    if (_voiceListening) unawaited(_stopVoice());
+    if (_voiceRemote != null) unawaited(_stopVoice());
     setState(() {
       _mode = mode;
       if (mode == _RemoteMode.buttons) _gyroEnabled = false;
@@ -238,7 +256,8 @@ class _RemoteScreenState extends State<RemoteScreen>
     });
     unawaited(
       SystemControl.setKeepScreenOn(
-        mode == _RemoteMode.presenter || mode == _RemoteMode.games,
+        _tab == _RemoteTab.remote &&
+            (mode == _RemoteMode.presenter || mode == _RemoteMode.games),
       ),
     );
   }
@@ -256,84 +275,109 @@ class _RemoteScreenState extends State<RemoteScreen>
   }
 
   Future<void> _toggleVoice() async {
-    if (_voiceStarting) return;
+    if (_voiceStarting || _voiceStopping) return;
     if (_voiceListening) {
       await _stopVoice();
       return;
     }
-    if (!_remote.isConnected) {
-      _hintInputOnce('Find and pair with a TV before using the remote.');
-      return;
-    }
-    if (!await _voice.hasMicrophone()) {
-      if (mounted) _showMessage('This device has no microphone.');
-      return;
-    }
-    final granted = await _voice.requestPermission();
-    if (!granted) {
-      if (mounted) {
-        _showMessage('Microphone permission is needed for voice search.');
-      }
-      return;
-    }
-    if (!mounted || _tab != _RemoteTab.remote || _mode != _RemoteMode.buttons) {
-      return;
-    }
+    final remote = _remote;
     setState(() => _voiceStarting = true);
+    bool canCapture() =>
+        mounted &&
+        _foreground &&
+        identical(remote, _remote) &&
+        _tab == _RemoteTab.remote &&
+        _mode == _RemoteMode.buttons;
     try {
-      await _remote.startVoice();
-      // Subscribe before starting capture so the native EventChannel listener
-      // is attached and ready to receive PCM chunks.
-      final subscription = _voice.pcmChunks().listen(
-        (chunk) {
-          unawaited(_remote.sendVoiceChunk(chunk).catchError((_) {}));
-        },
-        onError: (_) {},
-      );
-      _voiceSubscription = subscription;
-      final captures = await _voice.startCapture();
-      if (!captures ||
-          !mounted ||
-          _tab != _RemoteTab.remote ||
-          _mode != _RemoteMode.buttons) {
-        _voiceSubscription = null;
-        await subscription.cancel();
-        await _voice.stopCapture();
-        await _remote.endVoice();
-        if (!captures && mounted) {
-          _showMessage('Could not start microphone capture.');
+      if (!await _voice.hasMicrophone()) {
+        if (mounted) _showMessage('Microphone is unavailable on this phone.');
+        return;
+      }
+      if (!await _voice.requestPermission()) {
+        if (mounted) {
+          _showMessage(
+              'Allow microphone access for $appName in Android settings to use voice search.');
         }
         return;
       }
+      if (!canCapture()) return;
+      if (!remote.isConnected) {
+        _hintInputOnce('Connect to a TV before using voice search.');
+        return;
+      }
+      _voiceRemote = remote;
+      await remote.startVoice();
+      if (!canCapture() || !identical(_voiceRemote, remote)) {
+        await remote.endVoice();
+        return;
+      }
+      _voiceSubscription = _voice.pcmChunks().asyncMap((chunk) {
+        final write = remote.sendVoiceChunk(chunk);
+        _voiceWrite = write;
+        return write;
+      }).listen(
+        (_) {},
+        onError: (Object error) {
+          if (mounted && identical(_voiceRemote, remote)) {
+            _showMessage('Voice recording stopped: $error');
+            unawaited(_stopVoice());
+          }
+        },
+        onDone: () {
+          if (identical(_voiceRemote, remote)) unawaited(_stopVoice());
+        },
+      );
+      if (!await _voice.startCapture()) {
+        if (mounted) _showMessage('Could not start microphone capture.');
+        return;
+      }
+      if (!canCapture() || !identical(_voiceRemote, remote)) return;
       _voiceTimeout = Timer(
         const Duration(seconds: 20),
         () => unawaited(_stopVoice()),
       );
       setState(() => _voiceListening = true);
       _showMessage('Listening… tap the mic to stop.');
+    } on TimeoutException {
+      if (mounted) {
+        _showMessage(
+            'The TV did not start voice search. Check that its voice assistant is enabled.');
+      }
     } catch (error) {
-      final subscription = _voiceSubscription;
-      _voiceSubscription = null;
-      await subscription?.cancel();
-      await _voice.stopCapture();
-      await _remote.endVoice();
       if (mounted) _showMessage('Voice search unavailable: $error');
     } finally {
+      if (!_voiceListening && identical(_voiceRemote, remote)) {
+        await _stopVoice();
+      }
       if (mounted) setState(() => _voiceStarting = false);
     }
   }
 
-  Future<void> _stopVoice() async {
-    final wasListening = _voiceListening;
+  Future<void> _stopVoice({bool redraw = true}) async {
+    final remote = _voiceRemote;
+    if (remote == null || _voiceStopping) return;
+    _voiceStopping = true;
+    _voiceRemote = null;
     _voiceListening = false;
     _voiceTimeout?.cancel();
     _voiceTimeout = null;
     final subscription = _voiceSubscription;
     _voiceSubscription = null;
-    await subscription?.cancel();
-    await _voice.stopCapture();
-    await _remote.endVoice();
-    if (mounted && wasListening) setState(() {});
+    if (redraw && mounted) setState(() {});
+    try {
+      await subscription?.cancel();
+      await _voice.stopCapture();
+      try {
+        await _voiceWrite;
+      } catch (_) {
+        // Connection errors are reported by the audio stream.
+      }
+      await remote.endVoice();
+    } finally {
+      _voiceWrite = Future<void>.value();
+      _voiceStopping = false;
+      if (redraw && mounted) setState(() {});
+    }
   }
 
   void _togglePresenterTimer() {
@@ -372,7 +416,9 @@ class _RemoteScreenState extends State<RemoteScreen>
         state == AppLifecycleState.hidden) {
       _foreground = false;
       _pausedAt ??= DateTime.now();
-      _cancelReconnectTimer();
+      for (final session in _sessions.values) {
+        session.cancelReconnect();
+      }
       _releaseGameplay();
       unawaited(_stopVoice());
       if (_presenterTimerRunning) _togglePresenterTimer();
@@ -380,15 +426,15 @@ class _RemoteScreenState extends State<RemoteScreen>
       _foreground = true;
       final pausedAt = _pausedAt;
       _pausedAt = null;
-      if (_autoReconnect && _selectedDevice != null) {
-        final suspendedFor = pausedAt == null
-            ? Duration.zero
-            : DateTime.now().difference(pausedAt);
-        unawaited(
-          _validateAndReconnect(
-            force: suspendedFor >= const Duration(seconds: 2),
-          ),
-        );
+      final suspendedFor = pausedAt == null
+          ? Duration.zero
+          : DateTime.now().difference(pausedAt);
+      for (final session
+          in _sessions.values.where((session) => session.autoReconnect)) {
+        unawaited(_validateAndReconnect(
+          session,
+          force: suspendedFor >= const Duration(seconds: 2),
+        ));
       }
     }
   }
@@ -398,14 +444,15 @@ class _RemoteScreenState extends State<RemoteScreen>
       _hintInputOnce('Find and pair with a TV before using the remote.');
       return;
     }
+    final session = _activeSession;
     try {
-      await _remote.send(key);
+      await session.remote.send(key);
     } on StateError {
       _hintInputOnce('Find and pair with a TV before using the remote.');
     } on RemoteConnectionException catch (error) {
       _hintInputOnce(error.message);
     } on PairingRequiredException {
-      await _handlePairingRequired();
+      await _handlePairingRequired(session);
     } catch (error) {
       _hintInputOnce('Command failed: $error');
     }
@@ -418,15 +465,18 @@ class _RemoteScreenState extends State<RemoteScreen>
       _hintInputOnce('Find and pair with a TV before using the remote.');
       return;
     }
+    final session = _activeSession;
     _heldGameKeys.add(key);
     try {
-      await _remote.send(key, direction: RemoteDirection.startLong);
-    } on PairingRequiredException {
-      _heldGameKeys.remove(key);
-      await _handlePairingRequired();
+      await session.remote.send(key, direction: RemoteDirection.startLong);
     } catch (error) {
+      if (!identical(session, _activeSession)) return;
       _heldGameKeys.remove(key);
-      _hintInputOnce('Game control failed: $error');
+      if (error is PairingRequiredException) {
+        await _handlePairingRequired(session);
+      } else {
+        _hintInputOnce('Game control failed: $error');
+      }
     }
   }
 
@@ -462,72 +512,61 @@ class _RemoteScreenState extends State<RemoteScreen>
     if (mounted) _showMessage(message);
   }
 
-  Future<void> _findTv() => _scanForTvs(automatic: false);
+  Future<void> _findTv() => _openDevicePicker();
 
-  Future<void> _scanForTvs({required bool automatic}) async {
-    if (_isScanning) return;
-    setState(() => _isScanning = true);
+  Future<List<TvDevice>> _discoverDevices({bool automatic = false}) {
+    return _discoveryInFlight ??= _loadDiscoveredDevices(automatic: automatic)
+        .whenComplete(() => _discoveryInFlight = null);
+  }
+
+  Future<List<TvDevice>> _loadDiscoveredDevices(
+      {required bool automatic}) async {
+    if (mounted) setState(() => _isScanning = true);
     try {
-      List<TvDevice> exposed = const [];
-      Object? discoveryError;
-      try {
-        exposed = await ((automatic ? widget.initialDiscovery : null) ??
-            _discovery.discover(
-              scanDuration: automatic
-                  ? const Duration(seconds: 3)
-                  : const Duration(seconds: 4),
-            ));
-      } catch (error) {
-        discoveryError = error;
-      }
-      if (!mounted) return;
+      final exposed = await ((automatic ? widget.initialDiscovery : null) ??
+          _discovery.discover(
+            scanDuration: Duration(seconds: automatic ? 3 : 4),
+          ));
       final resolved = await TvNameStore.resolveAll(exposed);
-      final devices = <TvDevice>[];
-      for (final device in resolved) {
-        devices.add(await _reconcilePairedDevice(device));
-      }
-      if (!mounted) return;
-
-      final paired = <TvDevice>[];
+      final devices = <TvDevice>[
+        for (final device in resolved) await _reconcilePairedDevice(device),
+      ];
       for (final device in devices) {
-        if (await _remote.isPaired(device.host)) paired.add(device);
+        _profiles[device.host] = await TvProfile.load(device);
       }
-      if (!mounted) return;
+      _discovered = devices;
+      return devices;
+    } finally {
+      if (mounted) setState(() => _isScanning = false);
+    }
+  }
 
-      TvDevice? selected;
-      if (automatic) {
-        if (paired.isNotEmpty) {
-          selected = await _preferredPairedDevice(paired);
-        }
-        // mDNS can be blocked by some routers. The last paired TV can still be
-        // reached directly at its saved address.
-        selected ??= await _recentPairedDevice();
-      }
-      if (selected == null) {
-        if (devices.isEmpty) {
-          if (discoveryError != null) {
-            _showMessage('Discovery failed: $discoveryError');
-          } else if (!automatic) {
-            _showMessage(
-              'No Android TV Remote devices found on this network.',
-            );
-          }
-          return;
-        }
-        if (mounted) {
-          final route = ModalRoute.of(context);
-          if (route != null && !route.isCurrent) return;
-        }
-        selected = await _showDeviceChooser(devices, paired);
-      }
+  Future<void> _scanAtStartup() async {
+    Object? discoveryError;
+    var devices = <TvDevice>[];
+    try {
+      devices = await _discoverDevices(automatic: true);
+    } catch (error) {
+      discoveryError = error;
+    }
+    try {
+      final paired = <TvDevice>[
+        for (final device in devices)
+          if (await _firstSession.remote.isPaired(device.host)) device,
+      ];
+      final selected =
+          (paired.isEmpty ? null : await _preferredPairedDevice(paired)) ??
+              await _recentPairedDevice();
+      if (!mounted || _pickerOpen || _selectedDevice != null) return;
       if (selected != null) {
-        if (mounted) setState(() => _isScanning = false);
         await _connect(selected);
+      } else if (devices.isNotEmpty) {
+        await _openDevicePicker(searchOnOpen: false);
+      } else if (discoveryError != null) {
+        _showMessage('Discovery failed: $discoveryError');
       }
     } catch (error) {
       if (mounted) _showMessage('Discovery failed: $error');
-    } finally {
-      if (mounted) setState(() => _isScanning = false);
     }
   }
 
@@ -577,145 +616,204 @@ class _RemoteScreenState extends State<RemoteScreen>
     return paired.first;
   }
 
-  Future<TvDevice?> _showDeviceChooser(
-    List<TvDevice> devices,
-    List<TvDevice> paired,
-  ) {
-    final pairedHosts = {for (final device in paired) device.host};
-    return showModalBottomSheet<TvDevice>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.7,
-          ),
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              const ListTile(title: Text('Choose a TV')),
-              for (final device in devices)
-                ListTile(
-                  leading: Icon(
-                    pairedHosts.contains(device.host)
-                        ? Icons.tv_rounded
-                        : Icons.tv_outlined,
-                  ),
-                  title: Text(
-                    device.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    pairedHosts.contains(device.host)
-                        ? 'Paired · ${device.host}'
-                        : device.host,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () {
-                    Haptics.tap();
-                    Navigator.pop(context, device);
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+  Future<List<TvDevice>> _savedDevices() async {
+    final devices = <TvDevice>[];
+    for (final record in await PairedTvStore.load()) {
+      if (await _firstSession.remote.isPaired(record.host)) {
+        final device = record.toDevice();
+        _profiles[device.host] = await TvProfile.load(device);
+        devices.add(device);
+      }
+    }
+    return devices;
   }
 
-  Future<void> _connect(TvDevice device) async {
-    _autoReconnect = false;
-    _cancelReconnectTimer();
-    _reconnectAttempt = 0;
+  Future<void> _openDevicePicker({bool searchOnOpen = true}) async {
+    if (_pickerOpen || _connecting || _pairingInProgress) return;
+    _pickerOpen = true;
+    TvDevice? selected;
+    try {
+      selected = await showModalBottomSheet<TvDevice>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (context) => TvPickerSheet(
+          initialDevices: [
+            ..._discovered,
+            for (final session in _sessions.values)
+              if (session.device case final device?) device,
+          ],
+          loadSaved: _savedDevices,
+          discover: _discoverDevices,
+          searchOnOpen: searchOnOpen,
+          activeHost: _selectedDevice?.host,
+          clientFor: (host) => _sessions[host]?.remote,
+          iconFor: (host) => _profiles[host]?.icon ?? TvProfile.defaultIcon,
+        ),
+      );
+    } finally {
+      _pickerOpen = false;
+    }
+    if (!mounted || selected == null) return;
+    final session = _sessions[selected.host];
+    if (session?.remote.isConnected ?? false) {
+      await _editTv(session!, selected);
+    } else {
+      await _connect(selected);
+    }
+  }
+
+  Future<void> _activate(_TvSession session) async {
+    if (identical(session, _activeSession)) return;
+    _releaseGameplay();
     setState(() {
-      _selectedDevice = device;
+      _activeSession = session;
       _imeActive = false;
       _lastAutoKeyboardKey = null;
     });
-    final wasPaired = await _remote.isPaired(device.host);
-    if (!mounted) return;
+    if (_voiceRemote != null) await _stopVoice();
+  }
+
+  Future<void> _connect(TvDevice device) async {
+    if (_connecting || _pairingInProgress) return;
+    _connecting = true;
+    final session = _sessions.putIfAbsent(
+      device.host,
+      () => _firstSession.device == null ? _firstSession : _newSession(),
+    );
+    session.device = device;
+    final remote = session.remote;
     try {
-      await _remote.connect(device);
+      final profile = await TvProfile.load(device);
+      if (!mounted) return;
+      setState(() => _profiles[device.host] = profile);
+      await _activate(session);
+      if (!mounted) return;
+      if (remote.isConnected) return;
+      session.autoReconnect = false;
+      session.cancelReconnect();
+      session.reconnectAttempt = 0;
+      final wasPaired = await remote.isPaired(device.host);
+      if (!mounted) return;
+      try {
+        await remote.connect(device);
+      } catch (error) {
+        if (!mounted) return;
+        if (_requiresPairing(error)) {
+          await _pairWithTv(session, device);
+        } else {
+          if (wasPaired) {
+            session.autoReconnect = true;
+            _scheduleReconnect(session);
+          }
+          _showMessage('Could not connect: $error');
+        }
+        return;
+      }
+      session.autoReconnect = true;
       await PairedTvStore.remember(device);
       if (mounted) {
-        _autoReconnect = true;
-        _reconnectAttempt = 0;
         setState(() {});
         _showMessage('Connected to ${device.name}.');
       }
-    } on PairingRequiredException {
-      if (mounted) await _pairWithTv(device);
     } catch (error) {
-      if (_requiresPairing(error)) {
-        if (mounted) await _pairWithTv(device);
-        return;
-      }
-      if (mounted) {
-        if (wasPaired) {
-          _autoReconnect = true;
-          _scheduleReconnect();
-        }
-        _showMessage('Could not connect: $error');
-      }
+      if (mounted) _showMessage('Could not connect: $error');
+    } finally {
+      _connecting = false;
     }
   }
 
   Future<void> _renameTv() async {
-    final device = _selectedDevice;
+    final session = _activeSession;
+    final device = session.device;
     if (device == null) return;
-    final result = await showDialog<String>(
+    final name = await showDialog<String>(
       context: context,
-      builder: (context) => _RenameTvDialog(initialName: device.name),
+      builder: (context) => RenameTvDialog(initialName: device.name),
     );
-    if (!mounted) return;
-    final name = result?.trim();
-    if (name == null || name.isEmpty) return;
-    final current = _selectedDevice;
-    if (current == null) return;
-    await TvNameStore.save(current, name);
-    await PairedTvStore.rename(current, name);
-    _remote.renameDevice(name);
-    if (!mounted) return;
-    setState(() => _selectedDevice = current.copyWith(name: name));
-    _showMessage('Renamed TV to $name.');
+    if (!mounted || name == null) return;
+    try {
+      await _saveTvName(session, device.copyWith(name: name));
+      if (mounted) _showMessage('Renamed TV to $name.');
+    } catch (error) {
+      if (mounted) _showMessage('Could not rename TV: $error');
+    }
   }
 
-  Future<void> _pairWithTv(TvDevice device) async {
+  Future<void> _saveTvName(_TvSession session, TvDevice device) async {
+    await TvNameStore.save(device, device.name);
+    await PairedTvStore.rename(device, device.name);
+    if (!mounted) return;
+    session.remote.renameDevice(device.name);
+    setState(() {
+      session.device = device;
+      _discovered = [
+        for (final tv in _discovered) tv.host == device.host ? device : tv,
+      ];
+    });
+  }
+
+  Future<void> _editTv(_TvSession session, TvDevice device) async {
+    final profile = _profiles[device.host] ?? await TvProfile.load(device);
+    if (!mounted) return;
+    final result = await Navigator.of(context).push<TvSettingsResult>(
+      MaterialPageRoute(
+        builder: (context) => TvSettingsScreen(
+          device: device,
+          profile: profile,
+          active: identical(session, _activeSession),
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    final updated = device.copyWith(name: result.name);
+    try {
+      await _saveTvName(session, updated);
+      await result.profile.save(updated);
+    } catch (error) {
+      if (mounted) _showMessage('Could not save TV settings: $error');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _profiles[device.host] = result.profile);
+    if (result.activate) {
+      if (session.remote.isConnected) {
+        await _activate(session);
+        try {
+          await PairedTvStore.remember(updated);
+        } catch (error) {
+          if (mounted) _showMessage('Could not save the active TV: $error');
+        }
+      } else {
+        await _connect(updated);
+      }
+    }
+  }
+
+  Future<void> _pairWithTv(_TvSession session, TvDevice device) async {
     if (_pairingInProgress) return;
+    final remote = session.remote;
     _pairingInProgress = true;
     try {
-      await _remote.startPairing(device);
-      if (!mounted) {
-        await _remote.cancelPairing();
-        return;
-      }
+      await remote.startPairing(device);
       while (true) {
-        if (!mounted) {
-          await _remote.cancelPairing();
-          return;
-        }
+        if (!mounted) return;
         final pairingCode = await showDialog<String>(
           context: context,
           builder: (context) => _PairingCodeDialog(deviceName: device.name),
         );
-
-        if (pairingCode == null) {
-          await _remote.cancelPairing();
-          _cancelReconnectTimer();
-          if (mounted) setState(() => _autoReconnect = false);
+        if (pairingCode == null || !mounted) {
+          session.autoReconnect = false;
+          session.cancelReconnect();
           return;
         }
-
         try {
-          await _remote.finishPairing(pairingCode);
+          await remote.finishPairing(pairingCode);
           await PairedTvStore.remember(device);
+          session.autoReconnect = true;
+          session.reconnectAttempt = 0;
+          session.cancelReconnect();
           if (mounted) {
-            _autoReconnect = true;
-            _reconnectAttempt = 0;
-            _cancelReconnectTimer();
             setState(() {});
             _showMessage('Paired with ${device.name}.');
           }
@@ -725,22 +823,26 @@ class _RemoteScreenState extends State<RemoteScreen>
         }
       }
     } catch (error) {
-      await _remote.cancelPairing();
       if (mounted) _showMessage('Pairing failed: $error');
     } finally {
-      _pairingInProgress = false;
+      try {
+        await remote.cancelPairing();
+      } finally {
+        _pairingInProgress = false;
+      }
     }
   }
 
   Future<void> _send(RemoteKey key) async {
+    final session = _activeSession;
     try {
-      await _remote.send(key);
+      await session.remote.send(key);
     } on StateError {
       _showMessage('Find and pair with a TV before using the remote.');
     } on RemoteConnectionException catch (error) {
       _showMessage(error.message);
     } on PairingRequiredException {
-      await _handlePairingRequired();
+      await _handlePairingRequired(session);
     } catch (error) {
       _showMessage('Command failed: $error');
     }
@@ -797,42 +899,25 @@ class _RemoteScreenState extends State<RemoteScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _autoReconnect = false;
-    _cancelReconnectTimer();
-    _connectionSub?.cancel();
     _releaseGameplay();
-    _incomingSub?.cancel();
     _voiceTimeout?.cancel();
     _presenterTicker?.cancel();
-    unawaited(_voiceSubscription?.cancel());
-    unawaited(
-      _voice.stopCapture().then((_) {
-        if (_ownsRemote) _remote.dispose();
-      }),
-    );
+    unawaited(_stopVoice(redraw: false));
     unawaited(SystemControl.setKeepScreenOn(false));
+    for (final session in {_firstSession, ..._sessions.values}) {
+      session.cancelReconnect();
+      unawaited(session.incoming?.cancel());
+      unawaited(session.connection?.cancel());
+      if (session.ownsClient) unawaited(session.remote.dispose());
+    }
     _cast.dispose();
     super.dispose();
   }
 
-  void _openCast() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => CastScreen(
-          controller: _cast,
-          remote: _remote,
-          connectedDevice: _remote.isConnected ? _selectedDevice : null,
-        ),
-      ),
-    );
-  }
-
-  void _selectTab(int index) {
-    Haptics.tap();
-    final tab = _RemoteTab.values[index];
-    if (tab == _tab) return;
+  void _goToTab(_RemoteTab tab) {
+    if (_tab == tab) return;
     if (_mode == _RemoteMode.games) _releaseGameplay();
-    if (_voiceListening) unawaited(_stopVoice());
+    if (_voiceRemote != null) unawaited(_stopVoice());
     setState(() => _tab = tab);
     unawaited(SystemControl.setKeepScreenOn(
       tab == _RemoteTab.remote &&
@@ -846,193 +931,74 @@ class _RemoteScreenState extends State<RemoteScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final highContrast = widget.settings.highContrast;
-    final colors = highContrast
+    final contrast = widget.settings.highContrast;
+    final colors = contrast
         ? theme.colorScheme
         : theme.colorScheme.copyWith(
-            surface: dark ? const Color(0xFF242832) : Colors.white,
+            surface: dark ? const Color(0xFF1B1D22) : const Color(0xFFF6F7F9),
             surfaceContainerLow:
-                dark ? const Color(0xFF171B23) : const Color(0xFFF1F4F8),
-            surfaceContainerHigh: const Color(0xFF2B303C),
+                dark ? const Color(0xFF090A0D) : const Color(0xFFECEEF3),
+            surfaceContainerHigh:
+                dark ? const Color(0xFF272B33) : const Color(0xFFEBEDF2),
             outlineVariant:
-                dark ? const Color(0xFF414A5A) : const Color(0xFFD8E1ED),
-            primary: dark ? const Color(0xFFA4C6FF) : const Color(0xFF1955AC),
+                dark ? const Color(0xFF414651) : const Color(0xFFCBD1DC),
+            primary: dark ? const Color(0xFF8ECFFF) : const Color(0xFF095597),
             primaryContainer:
-                dark ? const Color(0xFF243E62) : const Color(0xFFDCEAFF),
+                dark ? const Color(0xFF26384A) : const Color(0xFFD5E5F4),
             onPrimaryContainer:
-                dark ? const Color(0xFFE2ECFF) : const Color(0xFF153C72),
+                dark ? const Color(0xFFE2F2FF) : const Color(0xFF123D63),
           );
     final palette = LiquidGlassPalette.of(context);
-    final device = _selectedDevice;
-    final status = _isScanning ? 'Searching…' : _connectionStatusLabel();
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final panel = switch (_tab) {
-      _RemoteTab.remote => switch (_mode) {
-          _RemoteMode.buttons => RemoteButtonsPanel(
-              onKey: _sendPanelKey,
-              onKeyboard: _openKeyboard,
-              onVoice: _voiceStarting ? null : () => unawaited(_toggleVoice()),
-              voiceListening: _voiceListening,
-              keyboardActive: _imeActive,
-            ),
-          _RemoteMode.trackpad => _buildTrackpad(palette),
-          _RemoteMode.presenter => _buildPresenter(palette),
-          _RemoteMode.games => _buildGames(palette),
-        },
-      _RemoteTab.control => RemoteKeypadPanel(onKey: _sendPanelKey),
-      _RemoteTab.channels => ChannelsPanel(remote: _remote),
-    };
+    final background = contrast ? colors.surface : colors.surfaceContainerLow;
     return Theme(
       data: theme.copyWith(colorScheme: colors),
-      child: Scaffold(
-        backgroundColor:
-            highContrast ? colors.surface : colors.surfaceContainerLow,
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          title: Text(
-            _tab == _RemoteTab.remote ? 'TV Remote' : _tab.label,
-            style: const TextStyle(
-                fontWeight: FontWeight.w800, letterSpacing: 0.8),
-          ),
-          actions: [
-            AnimatedBuilder(
-              animation: _cast,
-              builder: (context, _) => PopupMenuButton<_RemoteTool>(
-                tooltip: 'Remote tools',
-                icon: Icon(_cast.hasCastSession
-                    ? Icons.cast_connected_rounded
-                    : Icons.tune_rounded),
-                enableFeedback: false,
-                onOpened: Haptics.tap,
-                onSelected: (tool) {
-                  Haptics.tap();
-                  switch (tool) {
-                    case _RemoteTool.find:
-                      unawaited(_findTv());
-                    case _RemoteTool.cast:
-                      _openCast();
-                    case _RemoteTool.appearance:
-                      unawaited(_showAppearance());
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: _RemoteTool.find,
-                    enabled: !_isScanning,
-                    child: const Text('Find a TV'),
-                  ),
-                  const PopupMenuItem(
-                    value: _RemoteTool.cast,
-                    child: Text('Cast media to TV'),
-                  ),
-                  const PopupMenuItem(
-                    value: _RemoteTool.appearance,
-                    child: Text('Appearance settings'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+            .copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: background,
         ),
-        bottomNavigationBar: NavigationBar(
-          backgroundColor: colors.surface,
-          indicatorColor: colors.primaryContainer,
-          animationDuration:
-              reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
-          selectedIndex: _tab.index,
-          onDestinationSelected: _selectTab,
-          destinations: [
-            for (final tab in _RemoteTab.values)
-              NavigationDestination(
-                icon: Icon(tab.icon, color: colors.onSurfaceVariant),
-                selectedIcon: Icon(tab.icon, color: colors.onPrimaryContainer),
-                label: tab.label,
-              ),
-          ],
-        ),
-        body: SafeArea(
-          bottom: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Tooltip(
-                        message: device == null ? 'Find a TV' : 'Rename TV',
-                        child: TextButton(
-                          onPressed: _isScanning
-                              ? null
-                              : () {
-                                  Haptics.tap();
-                                  if (device == null) {
-                                    unawaited(_findTv());
-                                  } else {
-                                    unawaited(_renameTv());
-                                  }
-                                },
-                          style: TextButton.styleFrom(
-                            enableFeedback: false,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            foregroundColor: colors.onSurface,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _remote.isConnected
-                                    ? Icons.tv_rounded
-                                    : Icons.wifi_find_rounded,
-                                size: 18,
-                                color: colors.primary,
-                              ),
-                              const SizedBox(width: 8),
-                              if (device != null) ...[
-                                Flexible(
-                                  child: Text(device.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
-                                ),
-                                const SizedBox(width: 8),
+        child: BackdropGroup(
+          child: Scaffold(
+            backgroundColor: background,
+            bottomNavigationBar: _buildDock(colors),
+            body: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: contrast
+                    ? null
+                    : RadialGradient(
+                        center: const Alignment(0.35, -0.72),
+                        radius: 1.18,
+                        colors: dark
+                            ? const [
+                                Color(0xFF181E29),
+                                Color(0xFF090A0D),
+                                Color(0xFF06070A)
+                              ]
+                            : const [
+                                Color(0xFFF5F6FA),
+                                Color(0xFFE9EBF1),
+                                Color(0xFFE5EAF3)
                               ],
-                              Flexible(
-                                child: Text(status,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        color: colors.onSurfaceVariant)),
-                              ),
-                            ],
-                          ),
-                        ),
+                      ),
+              ),
+              child: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                      child: Column(
+                        children: [
+                          if (_tab != _RemoteTab.cast) ...[
+                            _buildDeviceStrip(colors),
+                            const SizedBox(height: 10),
+                          ],
+                          Expanded(child: _buildSection(palette)),
+                        ],
                       ),
                     ),
-                    if (_tab == _RemoteTab.remote) ...[
-                      _buildModeSelector(),
-                      const SizedBox(height: 10),
-                    ],
-                    Expanded(
-                      child: TweenAnimationBuilder<double>(
-                        key: ValueKey(
-                            (_tab, _tab == _RemoteTab.remote ? _mode : null)),
-                        tween: Tween(begin: reduceMotion ? 1 : 0.75, end: 1),
-                        duration: reduceMotion
-                            ? Duration.zero
-                            : const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                        builder: (context, opacity, child) =>
-                            Opacity(opacity: opacity, child: child),
-                        child: panel,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1042,43 +1008,398 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
+  Widget _buildSection(LiquidGlassPalette palette) => switch (_tab) {
+        _RemoteTab.remote => _buildRemotePage(palette),
+        _RemoteTab.control => Column(
+            children: [
+              _buildModeSelector(_RemoteTab.control),
+              const SizedBox(height: 12),
+              Expanded(
+                child: RemoteKeypadPanel(
+                  onKey: _sendPanelKey,
+                  footer: Column(
+                    children: [
+                      RemoteUtilityControls(onKey: _sendPanelKey),
+                      const SizedBox(height: 14),
+                      _buildAppShortcuts(),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        _RemoteTab.apps =>
+          ChannelsPanel(key: ObjectKey(_remote), remote: _remote),
+        _RemoteTab.cast => CastScreen(
+            controller: _cast,
+            remote: _remote,
+            connectedDevice: _remote.isConnected ? _selectedDevice : null,
+            embedded: true,
+          ),
+      };
+
+  Widget _buildDeviceStrip(ColorScheme colors) {
+    final device = _selectedDevice;
+    final status = _isScanning ? 'Searching…' : _connectionStatusLabel();
+    final power = _activeSession.powerOn;
+    final muted = _activeSession.volumeMuted;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    const greenTint = Color(0xFF40BD80);
+    final greenInk = dark ? const Color(0xFF78E6AB) : const Color(0xFF176842);
+    return Row(
+      children: [
+        SizedBox.square(
+          dimension: 50,
+          child: glass.GlassButton(
+            key: const Key('remote-power'),
+            label: 'Power',
+            status: switch (power) {
+              true => 'TV on',
+              false => 'TV off',
+              null => 'TV power unknown'
+            },
+            active: power,
+            onPressed: () => _sendPanelKey(RemoteKey.power),
+            tint: power == true
+                ? greenTint
+                : (power == false ? colors.error : null),
+            ink: power == true
+                ? greenInk
+                : (power == false ? colors.error : colors.onSurfaceVariant),
+            circular: true,
+            svgIcon: 'power',
+            refract: true,
+          ),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: SizedBox(
+            height: 50,
+            child: RemoteButton(
+              label: device == null ? 'Find a TV' : 'Choose a TV',
+              onPressed: _findTv,
+              radius: 28,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _remote.isConnected
+                            ? const Color(0xFF44C486)
+                            : colors.outline,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (device != null) ...[
+                      Icon(
+                          _profiles[device.host]?.icon ?? TvProfile.defaultIcon,
+                          size: 17),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(device?.name ?? appName,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          Text(status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  color: colors.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const glass.ControlIcon('chevron-down', size: 20),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 9),
+        SizedBox.square(
+          dimension: 50,
+          child: glass.GlassButton(
+            key: const Key('remote-mute'),
+            label: 'Mute',
+            status: switch (muted) {
+              true => 'Muted',
+              false => 'Sound on',
+              null => 'Mute status unknown'
+            },
+            active: muted,
+            onPressed: () => _sendPanelKey(RemoteKey.mute),
+            tint: muted == true ? colors.error : null,
+            ink: muted == true ? colors.error : colors.onSurfaceVariant,
+            circular: true,
+            svgIcon: muted == true ? 'volume-x' : 'volume-2',
+            refract: true,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDock(ColorScheme colors) => SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 430),
+            child: RemoteGlassSurface(
+              blur: true,
+              refract: true,
+              radius: 30,
+              padding: const EdgeInsets.all(4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      for (final tab in _RemoteTab.values)
+                        Expanded(
+                          child: tab == _RemoteTab.cast
+                              ? AnimatedBuilder(
+                                  animation: _cast,
+                                  builder: (context, _) => _dockButton(
+                                    label: tab.label,
+                                    icon: _cast.hasCastSession
+                                        ? 'monitor-play'
+                                        : tab.icon,
+                                    selected: _tab == tab,
+                                    onPressed: () => _goToTab(tab),
+                                    colors: colors,
+                                  ),
+                                )
+                              : _dockButton(
+                                  label: tab.label,
+                                  icon: tab.icon,
+                                  selected: _tab == tab,
+                                  onPressed: () => _goToTab(tab),
+                                  colors: colors,
+                                ),
+                        ),
+                      Expanded(
+                        child: PopupMenuButton<_RemoteTool>(
+                          tooltip: 'Remote tools',
+                          enableFeedback: false,
+                          onOpened: Haptics.tap,
+                          onSelected: (tool) {
+                            Haptics.tap();
+                            switch (tool) {
+                              case _RemoteTool.find:
+                                unawaited(_findTv());
+                              case _RemoteTool.rename:
+                                unawaited(_renameTv());
+                              case _RemoteTool.keyboard:
+                                _openKeyboard();
+                              case _RemoteTool.info:
+                                _sendPanelKey(RemoteKey.info);
+                              case _RemoteTool.appearance:
+                                unawaited(_showAppearance());
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                                value: _RemoteTool.find,
+                                child: Text('Find a TV')),
+                            if (_selectedDevice != null)
+                              const PopupMenuItem(
+                                  value: _RemoteTool.rename,
+                                  child: Text('Rename TV')),
+                            PopupMenuItem(
+                              value: _RemoteTool.keyboard,
+                              child: Row(
+                                children: [
+                                  Icon(_imeActive
+                                      ? Icons.keyboard_alt
+                                      : Icons.keyboard_outlined),
+                                  const SizedBox(width: 8),
+                                  const Flexible(child: Text('Phone keyboard')),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                                value: _RemoteTool.info,
+                                child: Text('TV info')),
+                            const PopupMenuItem(
+                                value: _RemoteTool.appearance,
+                                child: Text('Appearance settings')),
+                          ],
+                          child: const _DockLabel(
+                              icon: 'settings', label: 'Settings'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _dockButton({
+    required String label,
+    required String icon,
+    required bool selected,
+    required VoidCallback onPressed,
+    required ColorScheme colors,
+  }) =>
+      Semantics(
+        selected: selected,
+        child: RemoteButton(
+          label: label,
+          onPressed: onPressed,
+          flat: !selected,
+          color: colors.primaryContainer,
+          ink: selected ? colors.primary : colors.onSurface,
+          radius: 26,
+          child: _DockLabel(icon: icon, label: label),
+        ),
+      );
+
+  Widget _buildRemotePage(LiquidGlassPalette palette) {
+    if (_mode == _RemoteMode.buttons) {
+      return RemoteButtonsPanel(
+        onKey: _sendPanelKey,
+        onVoice: _voiceStarting || _voiceStopping
+            ? null
+            : () => unawaited(_toggleVoice()),
+        voiceListening: _voiceListening,
+        modeSelector: _buildModeSelector(_RemoteTab.remote),
+        shortcuts: _buildAppShortcuts(),
+      );
+    }
+    return Column(
+      children: [
+        _buildModeSelector(_RemoteTab.remote),
+        const SizedBox(height: 12),
+        Expanded(
+          child: switch (_mode) {
+            _RemoteMode.buttons => const SizedBox.shrink(),
+            _RemoteMode.trackpad => _buildTrackpad(),
+            _RemoteMode.presenter => _buildPresenter(palette),
+            _RemoteMode.games => _buildGames(palette),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAppShortcuts() => Row(
+        children: [
+          for (final app in _quickApps)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: RemoteButton(
+                  label: 'Open ${app.name}',
+                  onPressed: () =>
+                      unawaited(launchTvApp(context, _remote, app)),
+                  radius: 24,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        children: [
+                          TvAppIcon(app: app, size: 20),
+                          const SizedBox(width: 4),
+                          Text(app.name,
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+
   String _connectionStatusLabel() {
     if (_remote.isConnected) return 'Connected';
     if (_remote.connectionState == RemoteConnectionState.connecting) {
       return 'Connecting…';
     }
-    if (_autoReconnect && _selectedDevice != null) {
+    if (_activeSession.autoReconnect && _selectedDevice != null) {
       return _foreground ? 'Reconnecting…' : 'Paused';
     }
     return 'Not connected';
   }
 
-  Widget _buildModeSelector() {
-    const modes = [
-      (_RemoteMode.buttons, 'Buttons'),
-      (_RemoteMode.trackpad, 'Trackpad'),
-      (_RemoteMode.presenter, 'Presenter'),
-      (_RemoteMode.games, 'Games'),
+  Widget _buildModeSelector(_RemoteTab tab) {
+    const modes = <(_RemoteMode?, String, String?)>[
+      (_RemoteMode.buttons, 'Buttons', 'circle-dot'),
+      (_RemoteMode.trackpad, 'Trackpad', 'touchpad'),
+      (null, 'Control', null),
+      (_RemoteMode.presenter, 'Presenter', 'monitor-play'),
+      (_RemoteMode.games, 'Games', 'gamepad-2'),
     ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final (mode, label) in modes)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ChoiceChip(
-                label: Text(label),
-                selected: mode == _mode,
-                showCheckmark: false,
-                // The same feedback as the remote buttons, including a re-tap.
-                onSelected: (_) {
-                  Haptics.tap();
-                  _setMode(mode);
-                },
-              ),
-            ),
-        ],
+    return Align(
+      alignment: Alignment.center,
+      child: RemoteGlassSurface(
+        radius: 24,
+        padding: const EdgeInsets.all(3),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          primary: false,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (mode, label, icon) in modes)
+                Builder(
+                  builder: (context) {
+                    final colors = Theme.of(context).colorScheme;
+                    final selected = mode == null
+                        ? tab == _RemoteTab.control
+                        : tab == _RemoteTab.remote && mode == _mode;
+                    return Semantics(
+                      selected: selected,
+                      child: RemoteButton(
+                        label: label,
+                        color: colors.primaryContainer,
+                        ink: selected
+                            ? colors.onPrimaryContainer
+                            : colors.onSurface,
+                        radius: 21,
+                        flat: !selected,
+                        onPressed: () {
+                          if (mode == null) {
+                            _goToTab(_RemoteTab.control);
+                          } else {
+                            _setMode(mode);
+                            if (tab != _RemoteTab.remote) {
+                              _goToTab(_RemoteTab.remote);
+                            }
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          child: icon == null ||
+                                  mode == _RemoteMode.presenter ||
+                                  mode == _RemoteMode.games
+                              ? Text(icon == null ? '123' : label)
+                              : glass.ControlIcon(icon, size: 20),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1161,7 +1482,8 @@ class _RemoteScreenState extends State<RemoteScreen>
         Expanded(
           child: PresenterPad(
             onKey: (key) => unawaited(_sendPadKey(key)),
-            gyroscope: _gyroEnabled ? _gyroStream : null,
+            gyroscope:
+                _tab == _RemoteTab.remote && _gyroEnabled ? _gyroStream : null,
           ),
         ),
         const SizedBox(height: 12),
@@ -1287,57 +1609,51 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  Widget _buildTrackpad(LiquidGlassPalette palette) {
-    return Column(
-      children: [
-        if (_gyroAvailable)
-          FilterChip(
-            avatar: const Icon(Icons.screen_rotation, size: 18),
-            label: const Text('Air mouse'),
-            selected: _gyroEnabled,
-            onSelected: (selected) {
-              Haptics.tap();
-              setState(() => _gyroEnabled = selected);
-            },
-          )
-        else
-          Text(
-            'Trackpad',
-            maxLines: 1,
-            softWrap: false,
-            style: Theme.of(
-              context,
-            ).textTheme.labelLarge?.copyWith(color: palette.mutedText),
-          ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: InputPad(
-            onKey: (key) => unawaited(_sendPadKey(key)),
-            gyroscope: _gyroEnabled ? _gyroStream : null,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _RoundControl(
-              label: 'Back',
-              shortLabel: 'Back',
-              icon: Icons.arrow_back,
-              onPressed: () => _send(RemoteKey.back),
+  Widget _buildTrackpad() => LayoutBuilder(
+        builder: (context, constraints) {
+          final padHeight =
+              (constraints.maxHeight * 0.57).clamp(0.0, 275.0).toDouble();
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: padHeight,
+                  child: InputPad(
+                    onKey: (key) => unawaited(_sendPadKey(key)),
+                    gyroscope: _tab == _RemoteTab.remote && _gyroEnabled
+                        ? _gyroStream
+                        : null,
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    key: const PageStorageKey('trackpad-actions'),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    children: [
+                      if (_gyroAvailable)
+                        Center(
+                          child: FilterChip(
+                            avatar: const Icon(Icons.screen_rotation, size: 18),
+                            label: const Text('Air mouse'),
+                            selected: _gyroEnabled,
+                            onSelected: (selected) {
+                              Haptics.tap();
+                              setState(() => _gyroEnabled = selected);
+                            },
+                          ),
+                        ),
+                      RemoteUtilityControls(onKey: _sendPanelKey),
+                      const SizedBox(height: 14),
+                      _buildAppShortcuts(),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 18),
-            _RoundControl(
-              label: 'Home',
-              shortLabel: 'Home',
-              icon: Icons.home_outlined,
-              onPressed: () => _send(RemoteKey.home),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+          );
+        },
+      );
 
   Widget _buildGames(LiquidGlassPalette palette) {
     final theme = Theme.of(context);
@@ -1705,73 +2021,56 @@ class _RoundControl extends StatelessWidget {
   }
 }
 
-/// Owns its [TextEditingController] so the field is never disposed while the
-/// dialog route is still animating out.
-class _RenameTvDialog extends StatefulWidget {
-  const _RenameTvDialog({required this.initialName});
+final _quickApps = [
+  for (final name in ['YouTube', 'Netflix', 'Prime Video'])
+    tvApps.firstWhere((app) => app.name == name),
+];
 
-  final String initialName;
+class _DockLabel extends StatelessWidget {
+  const _DockLabel({required this.icon, required this.label});
+
+  final String icon;
+  final String label;
 
   @override
-  State<_RenameTvDialog> createState() => _RenameTvDialogState();
+  Widget build(BuildContext context) => SizedBox(
+        height: 52,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            glass.ControlIcon(icon, size: 20),
+            const SizedBox(height: 3),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label,
+                    style: const TextStyle(
+                        fontSize: 11, fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
-class _RenameTvDialogState extends State<_RenameTvDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.initialName,
-  );
-  String? _errorText;
+class _TvSession {
+  _TvSession(this.remote, {required this.ownsClient});
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  final GoogleTvRemoteClient remote;
+  final bool ownsClient;
+  TvDevice? device;
+  bool? powerOn;
+  bool? volumeMuted;
+  StreamSubscription<IncomingTvMessage>? incoming;
+  StreamSubscription<RemoteConnectionState>? connection;
+  bool autoReconnect = false;
+  int reconnectAttempt = 0;
+  Timer? reconnectTimer;
 
-  void _submit() {
-    final name = _controller.text.trim();
-    if (name.isEmpty) {
-      setState(() => _errorText = 'Enter a name for the TV.');
-      return;
-    }
-    Haptics.tap();
-    Navigator.of(context).pop(name);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Rename TV'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        maxLength: 32,
-        textCapitalization: TextCapitalization.words,
-        textInputAction: TextInputAction.done,
-        decoration: InputDecoration(
-          labelText: 'TV name',
-          hintText: 'Living room TV',
-          errorText: _errorText,
-        ),
-        onChanged: (_) {
-          if (_errorText != null) setState(() => _errorText = null);
-        },
-        onSubmitted: (_) => _submit(),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            Haptics.tap();
-            Navigator.of(context).pop();
-          },
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('Save'),
-        ),
-      ],
-    );
+  void cancelReconnect() {
+    reconnectTimer?.cancel();
+    reconnectTimer = null;
   }
 }
 

@@ -69,13 +69,13 @@ void main() {
     await tester.pump();
     expect(find.text('Searching your network for smart TVs…'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('TV Remote'), findsNothing);
+    expect(find.text('Taprol'), findsNothing);
 
     discovery.result.complete([]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('TV Remote'), findsOneWidget);
+    expect(find.text('Taprol'), findsOneWidget);
     expect(discovery.calls, 1);
   });
 }
