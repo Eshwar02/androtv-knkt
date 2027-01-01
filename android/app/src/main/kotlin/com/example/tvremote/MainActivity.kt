@@ -17,6 +17,11 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
 import android.view.WindowManager
 import java.io.File
 import io.flutter.embedding.android.FlutterActivity
@@ -43,6 +48,14 @@ class MainActivity : FlutterActivity() {
     private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
     @Volatile private var capturing = false
+    private val tapVibrator: Vibrator? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
     private var pendingMicResult: MethodChannel.Result? = null
     private var pendingPickResult: MethodChannel.Result? = null
 
@@ -132,6 +145,10 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, systemMethodsName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "tapHaptic" -> {
+                        playTapHaptic()
+                        result.success(null)
+                    }
                     "setKeepScreenOn" -> {
                         val enabled = call.arguments as? Boolean ?: false
                         runOnUiThread {
@@ -250,6 +267,30 @@ class MainActivity : FlutterActivity() {
                 error.message ?: "Could not read the selected media.",
                 null,
             )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun playTapHaptic() {
+        if (Settings.System.getInt(contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return
+        val vibrator = tapVibrator ?: return
+        if (!vibrator.hasVibrator()) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val effect = VibrationEffect.createOneShot(
+                18L,
+                if (vibrator.hasAmplitudeControl()) 85 else VibrationEffect.DEFAULT_AMPLITUDE,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator.vibrate(
+                    effect,
+                    VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH),
+                )
+            } else {
+                vibrator.vibrate(effect)
+            }
+        } else {
+            vibrator.vibrate(18L)
         }
     }
 
