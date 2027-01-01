@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/google_tv_protocol.dart';
 import '../ui/haptics.dart';
+import '../ui/remote_glass.dart';
 import 'gyro_pointer.dart';
 import 'motion_mapper.dart';
 
@@ -154,37 +155,58 @@ class _InputPadState extends State<InputPad> {
         onPointerMove: _onPointerMove,
         onPointerUp: _onPointerUp,
         onPointerCancel: _onPointerCancel,
-        child: Container(
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: colorScheme.outlineVariant),
-          ),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  airMouseActive ? Icons.screen_rotation : Icons.touch_app,
-                  size: 40,
-                  color: colorScheme.primary,
+        child: RemoteGlassSurface(
+          radius: 26,
+          child: CustomPaint(
+            painter:
+                _TrackpadDots(colorScheme.onSurface.withValues(alpha: 0.10)),
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      airMouseActive ? Icons.screen_rotation : Icons.touch_app,
+                      size: 40,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(height: 12),
+                    Text('Swipe to navigate', style: textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(
+                      airMouseActive
+                          ? 'Air mouse active · tap to select'
+                          : 'Tap to select · two fingers to scroll pages',
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodySmall,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Text('Swipe to navigate', style: textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  airMouseActive
-                      ? 'Air mouse active · tap to select'
-                      : 'Tap to select · two fingers to scroll pages',
-                  textAlign: TextAlign.center,
-                  style: textTheme.bodySmall,
-                ),
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+class _TrackpadDots extends CustomPainter {
+  const _TrackpadDots(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    for (var x = 18.0; x < size.width - 8; x += 23) {
+      for (var y = 18.0; y < size.height - 8; y += 23) {
+        canvas.drawCircle(Offset(x, y), 1.65, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TrackpadDots oldDelegate) => color != oldDelegate.color;
 }

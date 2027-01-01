@@ -35,12 +35,14 @@ class CastScreen extends StatefulWidget {
     required this.controller,
     this.remote,
     this.connectedDevice,
+    this.embedded = false,
     super.key,
   });
 
   final CastController controller;
   final GoogleTvRemoteClient? remote;
   final TvDevice? connectedDevice;
+  final bool embedded;
 
   @override
   State<CastScreen> createState() => _CastScreenState();
@@ -259,35 +261,54 @@ class _CastScreenState extends State<CastScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Cast to TV')),
-      body: SafeArea(
-        child: AnimatedBuilder(
-          animation: widget.controller,
-          builder: (context, _) => SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildTargetsCard(context),
-                    const SizedBox(height: 12),
-                    _buildSourceCard(context),
-                    const SizedBox(height: 12),
-                    if (widget.controller.status.connected ||
-                        widget.controller.status.hasMedia ||
-                        widget.controller.busy ||
-                        widget.controller.isServingLocalFile)
-                      _buildNowPlayingCard(context),
-                  ],
-                ),
-              ),
+    final content = AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) => SingleChildScrollView(
+        padding: widget.embedded
+            ? const EdgeInsets.only(top: 8, bottom: 16)
+            : const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTargetsCard(context),
+                const SizedBox(height: 12),
+                _buildSourceCard(context),
+                const SizedBox(height: 12),
+                if (widget.controller.status.connected ||
+                    widget.controller.status.hasMedia ||
+                    widget.controller.busy ||
+                    widget.controller.isServingLocalFile)
+                  _buildNowPlayingCard(context),
+              ],
             ),
           ),
         ),
       ),
+    );
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Cast to TV',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+          ),
+          Expanded(child: content),
+        ],
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cast to TV')),
+      body: SafeArea(child: content),
     );
   }
 
