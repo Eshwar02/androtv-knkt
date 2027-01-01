@@ -23,11 +23,24 @@ import '../services/voice_input.dart';
 import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
 import '../ui/remote_controls.dart';
+import '../ui/remote_panels.dart';
 import 'apps_screen.dart';
 import 'cast_screen.dart';
 import 'keyboard_screen.dart';
 
 enum _RemoteMode { buttons, trackpad, presenter, games }
+
+enum _RemoteTab {
+  remote('Remote', Icons.settings_remote_rounded),
+  control('Control', Icons.dialpad_rounded),
+  channels('Channels', Icons.live_tv_rounded);
+
+  const _RemoteTab(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+enum _RemoteTool { find, cast, appearance }
 
 class RemoteScreen extends StatefulWidget {
   const RemoteScreen({
@@ -69,6 +82,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   bool _isScanning = false;
   bool _pairingInProgress = false;
   _RemoteMode _mode = _RemoteMode.buttons;
+  _RemoteTab _tab = _RemoteTab.remote;
   bool _gyroAvailable = false;
   bool _gyroEnabled = false;
   DateTime _lastInputHint = DateTime.fromMillisecondsSinceEpoch(0);
@@ -241,18 +255,6 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
-  void _openApps() {
-    if (!_remote.isConnected) {
-      _hintInputOnce('Connect to your TV before opening apps.');
-      return;
-    }
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => AppsScreen(remote: _remote),
-      ),
-    );
-  }
-
   Future<void> _toggleVoice() async {
     if (_voiceStarting) return;
     if (_voiceListening) {
@@ -274,7 +276,9 @@ class _RemoteScreenState extends State<RemoteScreen>
       }
       return;
     }
-    if (!mounted) return;
+    if (!mounted || _tab != _RemoteTab.remote || _mode != _RemoteMode.buttons) {
+      return;
+    }
     setState(() => _voiceStarting = true);
     try {
       await _remote.startVoice();
@@ -288,13 +292,17 @@ class _RemoteScreenState extends State<RemoteScreen>
       );
       _voiceSubscription = subscription;
       final captures = await _voice.startCapture();
-      if (!captures || !mounted) {
+      if (!captures ||
+          !mounted ||
+          _tab != _RemoteTab.remote ||
+          _mode != _RemoteMode.buttons) {
         _voiceSubscription = null;
         await subscription.cancel();
         await _voice.stopCapture();
         await _remote.endVoice();
-        if (captures && !mounted) return;
-        if (mounted) _showMessage('Could not start microphone capture.');
+        if (!captures && mounted) {
+          _showMessage('Could not start microphone capture.');
+        }
         return;
       }
       _voiceTimeout = Timer(
@@ -819,89 +827,210 @@ class _RemoteScreenState extends State<RemoteScreen>
     );
   }
 
+  void _selectTab(int index) {
+    Haptics.tap();
+    final tab = _RemoteTab.values[index];
+    if (tab == _tab) return;
+    if (_mode == _RemoteMode.games) _releaseGameplay();
+    if (_voiceListening) unawaited(_stopVoice());
+    setState(() => _tab = tab);
+    unawaited(SystemControl.setKeepScreenOn(
+      tab == _RemoteTab.remote &&
+          (_mode == _RemoteMode.presenter || _mode == _RemoteMode.games),
+    ));
+  }
+
+  void _sendPanelKey(RemoteKey key) => unawaited(_send(key));
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final highContrast = widget.settings.highContrast;
+    final colors = highContrast
+        ? theme.colorScheme
+        : theme.colorScheme.copyWith(
+            surface: dark ? const Color(0xFF242832) : Colors.white,
+            surfaceContainerLow:
+                dark ? const Color(0xFF171B23) : const Color(0xFFF1F4F8),
+            surfaceContainerHigh: const Color(0xFF2B303C),
+            outlineVariant:
+                dark ? const Color(0xFF414A5A) : const Color(0xFFD8E1ED),
+            primary: dark ? const Color(0xFFA4C6FF) : const Color(0xFF1955AC),
+            primaryContainer:
+                dark ? const Color(0xFF243E62) : const Color(0xFFDCEAFF),
+            onPrimaryContainer:
+                dark ? const Color(0xFFE2ECFF) : const Color(0xFF153C72),
+          );
     final palette = LiquidGlassPalette.of(context);
-    final soft = SoftControlPalette.of(context);
-    return LiquidGlassBackground(
+    final device = _selectedDevice;
+    final status = _isScanning ? 'Searching…' : _connectionStatusLabel();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final panel = switch (_tab) {
+      _RemoteTab.remote => switch (_mode) {
+          _RemoteMode.buttons => RemoteButtonsPanel(
+              onKey: _sendPanelKey,
+              onKeyboard: _openKeyboard,
+              onVoice: _voiceStarting ? null : () => unawaited(_toggleVoice()),
+              voiceListening: _voiceListening,
+              keyboardActive: _imeActive,
+            ),
+          _RemoteMode.trackpad => _buildTrackpad(palette),
+          _RemoteMode.presenter => _buildPresenter(palette),
+          _RemoteMode.games => _buildGames(palette),
+        },
+      _RemoteTab.control => RemoteKeypadPanel(onKey: _sendPanelKey),
+      _RemoteTab.channels => ChannelsPanel(remote: _remote),
+    };
+    return Theme(
+      data: theme.copyWith(colorScheme: colors),
       child: Scaffold(
-        backgroundColor: Colors.transparent,
+        backgroundColor:
+            highContrast ? colors.surface : colors.surfaceContainerLow,
         appBar: AppBar(
+          automaticallyImplyLeading: false,
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
-          title: const Text('TV Remote'),
+          title: Text(
+            _tab == _RemoteTab.remote ? 'TV Remote' : _tab.label,
+            style: const TextStyle(
+                fontWeight: FontWeight.w800, letterSpacing: 0.8),
+          ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: AnimatedBuilder(
-                animation: _cast,
-                builder: (context, _) {
-                  final active = _cast.hasCastSession;
-                  final tone = active ? SoftTone.selected : SoftTone.neutral;
-                  return SoftButton(
-                    tooltip: active
-                        ? 'Casting — open cast controls'
-                        : 'Cast media to TV',
-                    semanticLabel: active
-                        ? 'Casting — open cast controls'
-                        : 'Cast media to TV',
-                    tone: tone,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 40,
-                      height: 40,
-                    ),
-                    onPressed: _openCast,
-                    child: Icon(
-                      active
-                          ? Icons.cast_connected_rounded
-                          : Icons.cast_rounded,
-                      size: 20,
-                      color: soft.foregroundFor(tone),
-                    ),
-                  );
+            AnimatedBuilder(
+              animation: _cast,
+              builder: (context, _) => PopupMenuButton<_RemoteTool>(
+                tooltip: 'Remote tools',
+                icon: Icon(_cast.hasCastSession
+                    ? Icons.cast_connected_rounded
+                    : Icons.tune_rounded),
+                enableFeedback: false,
+                onOpened: Haptics.tap,
+                onSelected: (tool) {
+                  Haptics.tap();
+                  switch (tool) {
+                    case _RemoteTool.find:
+                      unawaited(_findTv());
+                    case _RemoteTool.cast:
+                      _openCast();
+                    case _RemoteTool.appearance:
+                      unawaited(_showAppearance());
+                  }
                 },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: SoftButton(
-                tooltip: 'Appearance settings',
-                semanticLabel: 'Appearance settings',
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
-                onPressed: _showAppearance,
-                child: Icon(
-                  Icons.tune_rounded,
-                  size: 20,
-                  color: soft.foregroundFor(SoftTone.neutral),
-                ),
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: _RemoteTool.find,
+                    enabled: !_isScanning,
+                    child: const Text('Find a TV'),
+                  ),
+                  const PopupMenuItem(
+                    value: _RemoteTool.cast,
+                    child: Text('Cast media to TV'),
+                  ),
+                  const PopupMenuItem(
+                    value: _RemoteTool.appearance,
+                    child: Text('Appearance settings'),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 8),
           ],
         ),
+        bottomNavigationBar: NavigationBar(
+          backgroundColor: colors.surface,
+          indicatorColor: colors.primaryContainer,
+          animationDuration:
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
+          selectedIndex: _tab.index,
+          onDestinationSelected: _selectTab,
+          destinations: [
+            for (final tab in _RemoteTab.values)
+              NavigationDestination(
+                icon: Icon(tab.icon, color: colors.onSurfaceVariant),
+                selectedIcon: Icon(tab.icon, color: colors.onPrimaryContainer),
+                label: tab.label,
+              ),
+          ],
+        ),
         body: SafeArea(
+          bottom: false,
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 460),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _buildDeviceHeader(theme, palette, soft),
-                    const SizedBox(height: 10),
-                    _buildModeSelector(palette),
-                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Tooltip(
+                        message: device == null ? 'Find a TV' : 'Rename TV',
+                        child: TextButton(
+                          onPressed: _isScanning
+                              ? null
+                              : () {
+                                  Haptics.tap();
+                                  if (device == null) {
+                                    unawaited(_findTv());
+                                  } else {
+                                    unawaited(_renameTv());
+                                  }
+                                },
+                          style: TextButton.styleFrom(
+                            enableFeedback: false,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            foregroundColor: colors.onSurface,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _remote.isConnected
+                                    ? Icons.tv_rounded
+                                    : Icons.wifi_find_rounded,
+                                size: 18,
+                                color: colors.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              if (device != null) ...[
+                                Flexible(
+                                  child: Text(device.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Flexible(
+                                child: Text(status,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: colors.onSurfaceVariant)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_tab == _RemoteTab.remote) ...[
+                      _buildModeSelector(),
+                      const SizedBox(height: 10),
+                    ],
                     Expanded(
-                      child: switch (_mode) {
-                        _RemoteMode.buttons => _buildButtons(palette),
-                        _RemoteMode.trackpad => _buildTrackpad(palette),
-                        _RemoteMode.presenter => _buildPresenter(palette),
-                        _RemoteMode.games => _buildGames(palette),
-                      },
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey(
+                            (_tab, _tab == _RemoteTab.remote ? _mode : null)),
+                        tween: Tween(begin: reduceMotion ? 1 : 0.75, end: 1),
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        curve: Curves.easeOut,
+                        builder: (context, opacity, child) =>
+                            Opacity(opacity: opacity, child: child),
+                        child: panel,
+                      ),
                     ),
                   ],
                 ),
@@ -910,102 +1039,6 @@ class _RemoteScreenState extends State<RemoteScreen>
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildDeviceHeader(
-    ThemeData theme,
-    LiquidGlassPalette palette,
-    SoftControlPalette soft,
-  ) {
-    final device = _selectedDevice;
-    final canRename = device != null;
-    final neutralInk = palette.highContrast ? soft.hcInk : soft.icon;
-    final mutedInk = palette.highContrast ? soft.hcInk : soft.mutedIcon;
-    return Row(
-      children: [
-        SoftButton(
-          tooltip: _isScanning ? 'Searching for TVs' : 'Find a TV',
-          semanticLabel: _isScanning ? 'Searching for TVs' : 'Find a TV',
-          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-          onPressed: _isScanning ? null : _findTv,
-          child: _isScanning
-              ? SizedBox.square(
-                  dimension: 19,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: neutralInk,
-                  ),
-                )
-              : Icon(Icons.wifi_find_rounded, size: 22, color: neutralInk),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: SoftButton(
-            tooltip: canRename ? 'Rename TV' : 'No TV selected',
-            semanticLabel:
-                canRename ? 'Rename ${device.name}' : 'No TV selected',
-            borderRadius: BorderRadius.circular(20),
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            onPressed: canRename ? _renameTv : null,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        device?.name ?? 'No TV selected',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: neutralInk,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    if (canRename) ...[
-                      const SizedBox(width: 5),
-                      Icon(Icons.edit_outlined, size: 13, color: mutedInk),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _connectionStatusLabel(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: _remote.isConnected
-                        ? (palette.highContrast ? soft.hcAccent : soft.warning)
-                        : mutedInk,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        SoftButton(
-          key: const Key('remote-power'),
-          tooltip: 'Power',
-          semanticLabel: 'Power',
-          tone: SoftTone.danger,
-          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-          onPressed: () => _send(RemoteKey.power),
-          child: Icon(
-            Icons.power_settings_new_rounded,
-            size: 23,
-            color: soft.foregroundFor(SoftTone.danger),
-          ),
-        ),
-      ],
     );
   }
 
@@ -1020,437 +1053,33 @@ class _RemoteScreenState extends State<RemoteScreen>
     return 'Not connected';
   }
 
-  Widget _buildModeSelector(LiquidGlassPalette palette) {
+  Widget _buildModeSelector() {
     const modes = [
-      (_RemoteMode.buttons, 'Remote', Icons.gamepad_outlined),
-      (_RemoteMode.trackpad, 'Trackpad', Icons.touch_app),
-      (_RemoteMode.presenter, 'Presenter', Icons.slideshow),
-      (_RemoteMode.games, 'Games', Icons.sports_esports),
+      (_RemoteMode.buttons, 'Buttons'),
+      (_RemoteMode.trackpad, 'Trackpad'),
+      (_RemoteMode.presenter, 'Presenter'),
+      (_RemoteMode.games, 'Games'),
     ];
-    final soft = SoftControlPalette.of(context);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      clipBehavior: Clip.none,
       child: Row(
         children: [
-          for (final entry in modes)
+          for (final (mode, label) in modes)
             Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Builder(
-                builder: (context) {
-                  final selected = _mode == entry.$1;
-                  final tone = selected ? SoftTone.selected : SoftTone.neutral;
-                  final foreground = soft.foregroundFor(tone);
-                  return SoftButton(
-                    tooltip: entry.$2,
-                    semanticLabel: entry.$2,
-                    tone: tone,
-                    borderRadius: BorderRadius.circular(999),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    constraints: const BoxConstraints(minHeight: 38),
-                    onPressed: () => _setMode(entry.$1),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(entry.$3, size: 16, color: foreground),
-                        const SizedBox(width: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 130),
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              entry.$2,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelMedium
-                                  ?.copyWith(
-                                    color: foreground,
-                                    fontWeight: selected
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                  ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: Text(label),
+                selected: mode == _mode,
+                showCheckmark: false,
+                // The same feedback as the remote buttons, including a re-tap.
+                onSelected: (_) {
+                  Haptics.tap();
+                  _setMode(mode);
                 },
               ),
             ),
         ],
       ),
-    );
-  }
-
-  Widget _buildButtons(LiquidGlassPalette palette) {
-    final theme = Theme.of(context);
-    final soft = SoftControlPalette.of(context);
-    final iconInk = palette.highContrast ? soft.hcInk : soft.icon;
-    final mutedInk = palette.highContrast ? soft.hcInk : soft.mutedIcon;
-    final warningInk = palette.highContrast ? soft.hcAccent : soft.warning;
-
-    Widget iconButton({
-      Key? key,
-      required IconData icon,
-      required String tooltip,
-      required VoidCallback onPressed,
-      Color? color,
-      double width = 52,
-      double height = 44,
-      double radius = 14,
-      double iconSize = 21,
-    }) {
-      return SoftButton(
-        key: key,
-        tooltip: tooltip,
-        semanticLabel: tooltip,
-        borderRadius: BorderRadius.circular(radius),
-        constraints: BoxConstraints.tightFor(width: width, height: height),
-        onPressed: onPressed,
-        child: Icon(icon, size: iconSize, color: color ?? iconInk),
-      );
-    }
-
-    Widget verticalPill({
-      required String topTooltip,
-      required IconData topIcon,
-      required String bottomTooltip,
-      required IconData bottomIcon,
-      required VoidCallback onTop,
-      required VoidCallback onBottom,
-      String? verticalLabel,
-      IconData? centerIcon,
-      Key? topKey,
-      Key? bottomKey,
-    }) {
-      return SoftSurface(
-        width: 58,
-        height: 166,
-        borderRadius: BorderRadius.circular(999),
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SoftTap(
-              key: topKey,
-              tooltip: topTooltip,
-              semanticLabel: topTooltip,
-              onTap: onTop,
-              constraints: const BoxConstraints.tightFor(height: 46),
-              child: Icon(topIcon, size: 23, color: iconInk),
-            ),
-            Expanded(
-              child: Center(
-                child: verticalLabel != null
-                    ? RotatedBox(
-                        quarterTurns: 3,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            verticalLabel,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: mutedInk,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.7,
-                            ),
-                          ),
-                        ),
-                      )
-                    : Icon(centerIcon ?? Icons.tv_rounded,
-                        size: 19, color: iconInk),
-              ),
-            ),
-            SoftTap(
-              key: bottomKey,
-              tooltip: bottomTooltip,
-              semanticLabel: bottomTooltip,
-              onTap: onBottom,
-              constraints: const BoxConstraints.tightFor(height: 46),
-              child: Icon(bottomIcon, size: 23, color: iconInk),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact =
-            constraints.maxHeight < 470 || constraints.maxWidth < 330;
-        final dpadSize = (constraints.maxWidth * (compact ? 0.64 : 0.72))
-            .clamp(176.0, 242.0);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: IntrinsicHeight(
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      SoftButton(
-                        key: const Key('tv-av'),
-                        tooltip: 'TV input',
-                        semanticLabel: 'TV/AV',
-                        borderRadius: BorderRadius.circular(14),
-                        constraints: const BoxConstraints.tightFor(
-                          width: 88,
-                          height: 40,
-                        ),
-                        onPressed: () => _send(RemoteKey.tvInput),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            'TV/AV',
-                            maxLines: 1,
-                            softWrap: false,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: iconInk,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.3,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SoftButton(
-                        key: const Key('remote-apps'),
-                        tooltip: 'Apps on TV',
-                        semanticLabel: 'Apps on TV',
-                        borderRadius: BorderRadius.circular(14),
-                        constraints: const BoxConstraints.tightFor(
-                          width: 88,
-                          height: 40,
-                        ),
-                        onPressed: _openApps,
-                        child: Icon(
-                          Icons.grid_view_rounded,
-                          size: 20,
-                          color: iconInk,
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: compact ? 8 : 12),
-                  Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SoftDpad(
-                        size: dpadSize,
-                        onKey: (key) => unawaited(_send(key)),
-                      ),
-                    ),
-                  ),
-                  SizedBox(height: compact ? 10 : 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      iconButton(
-                        tooltip: 'Phone keyboard',
-                        icon: Icons.keyboard_rounded,
-                        color: _imeActive ? warningInk : iconInk,
-                        onPressed: _openKeyboard,
-                      ),
-                      iconButton(
-                        tooltip: 'Home',
-                        icon: Icons.home_rounded,
-                        onPressed: () => _send(RemoteKey.home),
-                      ),
-                      iconButton(
-                        tooltip: 'Back',
-                        icon: Icons.arrow_back_rounded,
-                        onPressed: () => _send(RemoteKey.back),
-                      ),
-                      iconButton(
-                        tooltip: 'Trackpad',
-                        icon: Icons.mouse_rounded,
-                        onPressed: () => _setMode(_RemoteMode.trackpad),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: compact ? 10 : 14),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      verticalPill(
-                        topKey: const Key('vol-up'),
-                        topTooltip: 'Vol+',
-                        topIcon: Icons.add_rounded,
-                        bottomKey: const Key('vol-down'),
-                        bottomTooltip: 'Vol−',
-                        bottomIcon: Icons.remove_rounded,
-                        verticalLabel: 'VOL',
-                        onTop: () => _send(RemoteKey.volumeUp),
-                        onBottom: () => _send(RemoteKey.volumeDown),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                iconButton(
-                                  key: const Key('remote-mute'),
-                                  tooltip: 'Mute',
-                                  icon: Icons.volume_off_rounded,
-                                  color: warningInk,
-                                  width: 58,
-                                  height: 46,
-                                  onPressed: () => _send(RemoteKey.mute),
-                                ),
-                                const SizedBox(width: 10),
-                                iconButton(
-                                  key: const Key('remote-menu'),
-                                  tooltip: 'Menu',
-                                  icon: Icons.menu_rounded,
-                                  width: 58,
-                                  height: 46,
-                                  onPressed: () => _send(RemoteKey.menu),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            SoftButton(
-                              key: const Key('remote-voice'),
-                              tooltip: _voiceListening
-                                  ? 'Stop voice search'
-                                  : 'Voice search',
-                              semanticLabel: _voiceListening
-                                  ? 'Listening'
-                                  : 'Voice search',
-                              tone: _voiceListening
-                                  ? SoftTone.danger
-                                  : SoftTone.selected,
-                              borderRadius: BorderRadius.circular(16),
-                              constraints: const BoxConstraints(minHeight: 48),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              onPressed: _voiceStarting
-                                  ? null
-                                  : () => unawaited(_toggleVoice()),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  if (_voiceStarting)
-                                    SizedBox.square(
-                                      dimension: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: soft.foregroundFor(
-                                          SoftTone.selected,
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    Icon(
-                                      _voiceListening
-                                          ? Icons.mic_rounded
-                                          : Icons.mic_none_rounded,
-                                      size: 21,
-                                      color: soft.foregroundFor(
-                                        _voiceListening
-                                            ? SoftTone.danger
-                                            : SoftTone.selected,
-                                      ),
-                                    ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        _voiceListening ? 'Live' : 'Voice',
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        style: theme.textTheme.labelMedium
-                                            ?.copyWith(
-                                          color: soft.foregroundFor(
-                                            _voiceListening
-                                                ? SoftTone.danger
-                                                : SoftTone.selected,
-                                          ),
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  iconButton(
-                                    key: const Key('media-previous'),
-                                    tooltip: 'Previous',
-                                    icon: Icons.skip_previous_rounded,
-                                    width: 52,
-                                    height: 44,
-                                    color: mutedInk,
-                                    onPressed: () =>
-                                        _send(RemoteKey.mediaPrevious),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  iconButton(
-                                    key: const Key('media-play-pause'),
-                                    tooltip: 'Play or pause',
-                                    icon: Icons.play_arrow_rounded,
-                                    width: 58,
-                                    height: 44,
-                                    iconSize: 24,
-                                    onPressed: () => _send(RemoteKey.playPause),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  iconButton(
-                                    key: const Key('media-next'),
-                                    tooltip: 'Next',
-                                    icon: Icons.skip_next_rounded,
-                                    width: 52,
-                                    height: 44,
-                                    color: mutedInk,
-                                    onPressed: () => _send(RemoteKey.mediaNext),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      verticalPill(
-                        topKey: const Key('channel-up'),
-                        topTooltip: 'Channel up',
-                        topIcon: Icons.keyboard_arrow_up_rounded,
-                        bottomKey: const Key('channel-down'),
-                        bottomTooltip: 'Channel down',
-                        bottomIcon: Icons.keyboard_arrow_down_rounded,
-                        centerIcon: Icons.tv_rounded,
-                        onTop: () => _send(RemoteKey.channelUp),
-                        onBottom: () => _send(RemoteKey.channelDown),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 

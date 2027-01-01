@@ -46,13 +46,18 @@ void main() {
     await tester.pumpWidget(wrap(AppsScreen(remote: GoogleTvRemoteClient())));
     await tester.pump();
     expect(find.text('Apps on TV'), findsOneWidget);
-    expect(find.text('Open TV app drawer'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Play Games'),
       100,
       scrollable: find.byType(Scrollable).last,
     );
     expect(find.text('Play Games'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Open TV app drawer'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Open TV app drawer'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -7,6 +7,6 @@ class Haptics {
   const Haptics._();
 
   static void tap() {
-    unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+    unawaited(HapticFeedback.lightImpact().catchError((Object _) {}));
   }
 }

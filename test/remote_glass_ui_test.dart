@@ -110,7 +110,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('TV Remote'), findsOneWidget);
-    expect(find.text('Voice'), findsOneWidget);
+    expect(find.byKey(const Key('remote-voice')), findsOneWidget);
     expect(find.byKey(const Key('remote-power')), findsOneWidget);
     expect(find.byKey(const Key('vol-up')), findsOneWidget);
     expect(find.byKey(const Key('vol-down')), findsOneWidget);
@@ -145,7 +145,12 @@ void main() {
       expect(find.text('TV Remote'), findsOneWidget);
       expect(find.byKey(const Key('remote-power')), findsOneWidget);
       expect(find.byKey(const Key('remote-voice')), findsOneWidget);
+      await tester.tap(find.text('Control'));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('media-play-pause')), findsOneWidget);
+      await tester.tap(find.text('Channels'));
+      await tester.pumpAndSettle();
+      expect(find.text('Netflix'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });
