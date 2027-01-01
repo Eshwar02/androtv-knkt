@@ -12,6 +12,11 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_secure_storage: ^9.2.4
+  flutter_svg: ^2.6.0
+  glass_kit: ^5.0.0
+  liquid_glass_fx: ^0.0.2
+  liquid_glass_renderer: <1.0.0
+  liquid_glass_toolkit: ^1.0.0
   multicast_dns: ^0.3.2+7
   protobuf: ^3.1.0
   shared_preferences: ^2.3.2
@@ -23,3 +28,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - Taprol_Assets/controls/
+    - Taprol_Assets/tv-apps/
+    - Taprol_Assets/licenses/lucide-LICENSE.txt
+    - assets/app_icons/play-games.png
+    - assets/app_icons/steam-link.png
+    - assets/app_icons/xbox.png
+    - assets/app_icons/geforce-now.png
+    - assets/app_icons/settings.png
+    - assets/app_icons/files.png
