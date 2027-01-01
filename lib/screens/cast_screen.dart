@@ -59,6 +59,7 @@ class _CastScreenState extends State<CastScreen> {
   final _targets = <_CastTarget>[];
   String? _selectedKey;
   bool _discovering = false;
+  bool _scanFailed = false;
   bool _picking = false;
   double? _dragSeconds;
   double? _dragVolume;
@@ -106,7 +107,10 @@ class _CastScreenState extends State<CastScreen> {
 
   Future<void> _discover() async {
     if (_discovering) return;
-    setState(() => _discovering = true);
+    setState(() {
+      _discovering = true;
+      _scanFailed = false;
+    });
     try {
       final found = await _discovery.discover(
         scanDuration: const Duration(seconds: 3),
@@ -152,8 +156,8 @@ class _CastScreenState extends State<CastScreen> {
           _selectedKey ??= _targets.first.key;
         }
       });
-    } catch (error) {
-      _showMessage('Cast discovery failed: $error');
+    } catch (_) {
+      if (mounted) setState(() => _scanFailed = true);
     } finally {
       if (mounted) setState(() => _discovering = false);
     }
@@ -204,8 +208,8 @@ class _CastScreenState extends State<CastScreen> {
         _showMessage('Casting to ${target.name}.');
         _openPlayer(target.name);
       }
-    } catch (error) {
-      _showMessage('Could not cast: $error');
+    } catch (_) {
+      _showMessage('Couldn’t cast this link.');
     }
   }
 
@@ -255,8 +259,8 @@ class _CastScreenState extends State<CastScreen> {
   Future<void> _togglePlayback() async {
     try {
       await widget.controller.togglePlayback();
-    } catch (error) {
-      _showMessage('Playback control failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t change playback.');
     }
   }
 
@@ -265,8 +269,8 @@ class _CastScreenState extends State<CastScreen> {
       await widget.controller.seek(
         Duration(milliseconds: (seconds * 1000).round()),
       );
-    } catch (error) {
-      _showMessage('Seek failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t seek.');
     }
   }
 
@@ -280,8 +284,8 @@ class _CastScreenState extends State<CastScreen> {
         });
         _showMessage('Cast stopped.');
       }
-    } catch (error) {
-      _showMessage('Could not stop cast: $error');
+    } catch (_) {
+      _showMessage('Couldn’t stop casting.');
     }
   }
 
@@ -426,7 +430,9 @@ class _CastScreenState extends State<CastScreen> {
               Text(
                 _discovering
                     ? 'Looking for Chromecast built-in TVs on this network…'
-                    : 'No Cast TVs found yet. Connect your TV in the remote or tap Scan.',
+                    : _scanFailed
+                        ? 'Couldn’t scan for TVs. Check your Wi-Fi and tap Scan again.'
+                        : 'No Cast TVs found. Make sure your TV and phone are on the same Wi-Fi, then tap Scan.',
                 style: theme.textTheme.bodyMedium,
               )
             else
@@ -465,6 +471,7 @@ class _CastScreenState extends State<CastScreen> {
   Widget _buildSourceCard(BuildContext context) {
     final theme = Theme.of(context);
     final busy = widget.controller.busy || _picking;
+    final canCast = !busy && _selectedTarget != null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -479,7 +486,7 @@ class _CastScreenState extends State<CastScreen> {
               textInputAction: TextInputAction.go,
               autocorrect: false,
               onSubmitted: (_) {
-                if (busy) return;
+                if (!canCast) return;
                 Haptics.tap();
                 unawaited(_castUrl());
               },
@@ -492,24 +499,24 @@ class _CastScreenState extends State<CastScreen> {
             ),
             const SizedBox(height: 10),
             FilledButton.icon(
-              onPressed: busy
-                  ? null
-                  : () {
+              onPressed: canCast
+                  ? () {
                       Haptics.tap();
                       unawaited(_castUrl());
-                    },
+                    }
+                  : null,
               icon: const Icon(Icons.cast),
               label:
                   Text(widget.controller.busy ? 'Starting cast…' : 'Cast URL'),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: busy
-                  ? null
-                  : () {
+              onPressed: canCast
+                  ? () {
                       Haptics.tap();
                       unawaited(_pickAndCast());
-                    },
+                    }
+                  : null,
               icon: const Icon(Icons.folder_open),
               label: Text(
                 _picking
@@ -533,7 +540,7 @@ class _CastScreenState extends State<CastScreen> {
     final controller = widget.controller;
     final status = controller.status;
     final busy = controller.busy;
-    final error = controller.lastError;
+    final hasError = controller.lastError != null;
 
     final title = status.title?.isNotEmpty == true
         ? status.title!
@@ -698,11 +705,11 @@ class _CastScreenState extends State<CastScreen> {
               icon: const Icon(Icons.open_in_full_rounded),
               label: const Text('Open full-screen controls'),
             ),
-            if (error != null)
+            if (hasError)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  error,
+                  'Playback error.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.error,
                   ),

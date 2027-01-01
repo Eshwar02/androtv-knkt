@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:io' show HandshakeException, Platform, TlsException;
+import 'dart:io'
+    show HandshakeException, Platform, SocketException, TlsException;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -355,7 +356,7 @@ class _RemoteScreenState extends State<RemoteScreen>
         (_) {},
         onError: (Object error) {
           if (mounted && identical(_voiceRemote, remote)) {
-            _showMessage('Voice recording stopped: $error');
+            _showMessage('Voice recording stopped.');
             unawaited(_stopVoice());
           }
         },
@@ -379,8 +380,8 @@ class _RemoteScreenState extends State<RemoteScreen>
         _showMessage(
             'The TV did not start voice search. Check that its voice assistant is enabled.');
       }
-    } catch (error) {
-      if (mounted) _showMessage('Voice search unavailable: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Voice search is unavailable.');
     } finally {
       if (!_voiceListening && identical(_voiceRemote, remote)) {
         await _stopVoice();
@@ -527,12 +528,12 @@ class _RemoteScreenState extends State<RemoteScreen>
       await session.remote.send(key);
     } on StateError {
       _hintInputOnce('Find and pair with a TV before using the remote.');
-    } on RemoteConnectionException catch (error) {
-      _hintInputOnce(error.message);
+    } on RemoteConnectionException {
+      _hintInputOnce('TV disconnected. Reconnect and try again.');
     } on PairingRequiredException {
       await _handlePairingRequired(session);
-    } catch (error) {
-      _hintInputOnce('Command failed: $error');
+    } catch (_) {
+      _hintInputOnce('Couldn’t send the TV command.');
     }
   }
 
@@ -594,10 +595,10 @@ class _RemoteScreenState extends State<RemoteScreen>
       } else if (devices.isNotEmpty && widget.sharedMedia?.value == null) {
         await _openDevicePicker(searchOnOpen: false);
       } else if (discoveryError != null) {
-        _showMessage('Discovery failed: $discoveryError');
+        _showMessage('Couldn’t find TVs. Check Wi-Fi.');
       }
-    } catch (error) {
-      if (mounted) _showMessage('Discovery failed: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Couldn’t find TVs. Check Wi-Fi.');
     }
   }
 
@@ -736,7 +737,7 @@ class _RemoteScreenState extends State<RemoteScreen>
             session.autoReconnect = true;
             _scheduleReconnect(session);
           }
-          _showMessage('Could not connect: $error');
+          _showConnectionFailure(error);
         }
         return;
       }
@@ -748,7 +749,7 @@ class _RemoteScreenState extends State<RemoteScreen>
         _showMessage('Connected to ${device.name}.');
       }
     } catch (error) {
-      if (mounted) _showMessage('Could not connect: $error');
+      if (mounted) _showConnectionFailure(error);
     } finally {
       _connecting = false;
     }
@@ -766,8 +767,8 @@ class _RemoteScreenState extends State<RemoteScreen>
     try {
       await _saveTvName(session, device.copyWith(name: name));
       if (mounted) _showMessage('Renamed TV to $name.');
-    } catch (error) {
-      if (mounted) _showMessage('Could not rename TV: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Couldn’t rename the TV.');
     }
   }
 
@@ -801,8 +802,8 @@ class _RemoteScreenState extends State<RemoteScreen>
     try {
       await _saveTvName(session, updated);
       await result.profile.save(updated);
-    } catch (error) {
-      if (mounted) _showMessage('Could not save TV settings: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Couldn’t save TV settings.');
       return;
     }
     if (!mounted) return;
@@ -812,8 +813,8 @@ class _RemoteScreenState extends State<RemoteScreen>
         await _activate(session);
         try {
           await PairedTvStore.remember(updated);
-        } catch (error) {
-          if (mounted) _showMessage('Could not save the active TV: $error');
+        } catch (_) {
+          if (mounted) _showMessage('Couldn’t save the active TV.');
         }
       } else {
         await _connect(updated);
@@ -853,8 +854,8 @@ class _RemoteScreenState extends State<RemoteScreen>
           if (mounted) _showMessage('That code did not match. Try again.');
         }
       }
-    } catch (error) {
-      if (mounted) _showMessage('Pairing failed: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Couldn’t pair with the TV.');
     } finally {
       try {
         await remote.cancelPairing();
@@ -870,13 +871,19 @@ class _RemoteScreenState extends State<RemoteScreen>
       await session.remote.send(key);
     } on StateError {
       _showMessage('Find and pair with a TV before using the remote.');
-    } on RemoteConnectionException catch (error) {
-      _showMessage(error.message);
+    } on RemoteConnectionException {
+      _showMessage('TV disconnected. Reconnect and try again.');
     } on PairingRequiredException {
       await _handlePairingRequired(session);
-    } catch (error) {
-      _showMessage('Command failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t send the TV command.');
     }
+  }
+
+  void _showConnectionFailure(Object error) {
+    _showMessage(error is SocketException
+        ? 'TV unreachable. Check Wi-Fi.'
+        : 'Couldn’t connect to the TV.');
   }
 
   void _showMessage(String message) {

@@ -57,8 +57,8 @@ class _KeyboardScreenState extends State<KeyboardScreen> {
     _queue = _queue.then((_) async {
       try {
         await action();
-      } catch (error) {
-        if (mounted) setState(() => _error = '$error');
+      } catch (_) {
+        if (mounted) setState(() => _error = 'Couldn’t send text to the TV.');
       }
     });
   }

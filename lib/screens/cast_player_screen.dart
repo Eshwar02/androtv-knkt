@@ -98,40 +98,40 @@ class _CastPlayerScreenState extends State<CastPlayerScreen> {
     if (controller.busy || !controller.status.hasMedia) return;
     try {
       await controller.togglePlayback();
-    } catch (error) {
-      _showMessage('Playback control failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t change playback.');
     }
   }
 
   Future<void> _seekBy(int seconds) async {
     try {
       await widget.controller.seekBy(Duration(seconds: seconds));
-    } catch (error) {
-      _showMessage('Seek failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t seek.');
     }
   }
 
   Future<void> _stopPlayback() async {
     try {
       await widget.controller.stopPlayback();
-    } catch (error) {
-      _showMessage('Could not stop playback: $error');
+    } catch (_) {
+      _showMessage('Couldn’t stop playback.');
     }
   }
 
   Future<void> _setVolume(double value, {bool? muted}) async {
     try {
       await widget.controller.setVolume(value, muted: muted);
-    } catch (error) {
-      _showMessage('Volume change failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t change volume.');
     }
   }
 
   Future<void> _toggleMute() async {
     try {
       await widget.controller.toggleMute();
-    } catch (error) {
-      _showMessage('Mute control failed: $error');
+    } catch (_) {
+      _showMessage('Couldn’t change mute.');
     }
   }
 
@@ -144,22 +144,22 @@ class _CastPlayerScreenState extends State<CastPlayerScreen> {
     try {
       await remote.send(key);
       if (mounted) _showMessage(confirmation);
-    } on RemoteConnectionException catch (error) {
-      if (mounted) _showMessage(error.message);
+    } on RemoteConnectionException {
+      if (mounted) _showMessage('TV disconnected. Reconnect and try again.');
     } on StateError {
       if (mounted) {
         _showMessage('Connect to the TV from the remote first.');
       }
-    } catch (error) {
-      if (mounted) _showMessage('TV control failed: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Couldn’t control the TV.');
     }
   }
 
   Future<void> _exitCast() async {
     try {
       await widget.controller.stopCasting();
-    } catch (error) {
-      if (mounted) _showMessage('Cast stopped locally: $error');
+    } catch (_) {
+      if (mounted) _showMessage('Cast ended on this phone.');
     }
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -499,7 +499,7 @@ class _CastPlayerScreenState extends State<CastPlayerScreen> {
                             ),
                           )
                               .catchError((Object error) {
-                            _showMessage('Seek failed: $error');
+                            _showMessage('Couldn’t seek.');
                           }),
                         );
                       }

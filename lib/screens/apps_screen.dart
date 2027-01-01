@@ -73,8 +73,8 @@ class _ChannelsPanelState extends State<ChannelsPanel> {
     }
     try {
       await widget.remote.send(RemoteKey.allApps);
-    } catch (error) {
-      _showMessage('Could not open the TV app drawer: $error');
+    } catch (_) {
+      _showMessage('Couldn’t open the TV app drawer.');
     }
   }
 
@@ -212,8 +212,8 @@ Future<void> launchTvApp(
     try {
       await remote.launchApp(app.target);
       message = 'Opening ${app.name} on the TV…';
-    } catch (error) {
-      message = 'Could not open ${app.name}: $error';
+    } catch (_) {
+      message = 'Couldn’t open ${app.name}.';
     }
   }
   if (!context.mounted) return;

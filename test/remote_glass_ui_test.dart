@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,9 +28,10 @@ class _FakeDiscovery extends TvDiscovery {
 }
 
 class _FakeRemote extends GoogleTvRemoteClient {
-  _FakeRemote({this.paired = true});
+  _FakeRemote({this.paired = true, this.connectionError});
 
   final bool paired;
+  final SocketException? connectionError;
   int connectCalls = 0;
   bool connected = false;
   final renamed = <String>[];
@@ -56,6 +58,7 @@ class _FakeRemote extends GoogleTvRemoteClient {
   @override
   Future<void> connect(TvDevice device) async {
     connectCalls++;
+    if (connectionError case final error?) throw error;
     if (!paired) throw const PairingRequiredException();
     connected = true;
   }
@@ -347,6 +350,28 @@ void main() {
     expect(find.text('moto'), findsOneWidget);
     expect(find.text('192.168.1.20'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unreachable TV shows short Wi-Fi guidance', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final discovery = _FakeDiscovery(const [
+      TvDevice(name: 'moto', host: '192.0.2.4', port: 6466),
+    ]);
+    final remote = _FakeRemote(
+      connectionError: const SocketException('No route to host', port: 55956),
+    );
+    await tester.pumpWidget(app(RemoteScreen(
+      settings: settings(),
+      discovery: discovery,
+      remote: remote,
+      autoDiscover: true,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text('TV unreachable. Check Wi-Fi.'), findsOneWidget);
+    expect(find.textContaining('SocketException'), findsNothing);
+    expect(find.textContaining('55956'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('rename dialog saves a new name and disposes cleanly', (
