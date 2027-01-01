@@ -58,7 +58,7 @@ Built carefully for low-end phones:
 | 🕹️ | **Game controls** | On-screen virtual joystick (8-way including diagonals), face/shoulder buttons, Select/Start, haptics, and hold-for-long-press game input. |
 | 🎨 | **Remote UI** | Solid buttons, custom SVG controls, a card-free app grid, and short Android haptic taps. Power and Mute follow TV reports when available. System, Light, Dark, High Contrast and reduced motion are supported. |
 | 🔐 | **Pinned local TLS** | Pair once with the 6-character TV code; the TV certificate is pinned and stored in Android secure storage. Every command stays encrypted on your LAN. |
-| 🔔 | **Background TV controls** | When Taprol moves to the background, an ongoing Android notification keeps the remote session available and offers Power, Mute, and Play/Pause actions. Notification permission is requested on Android 13 and newer. |
+| 🔔 | **Background TV controls** | While Taprol is in the background and connected to a TV, an ongoing Android notification offers Power, Mute, and Play/Pause actions. It disappears when disconnected, when Taprol returns to the foreground, or when the app closes. Notification permission is requested on Android 13 and newer. |
 
 ---
 
@@ -239,7 +239,7 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 | **Certificate pinning** | The certificate received during pairing is stored in `flutter_secure_storage` and must match on reconnect. |
 | **Least privilege** | Microphone permission is requested only when Assistant is used; recording runs only while listening. |
 | **Lifecycle-aware** | Microphone capture stops when you stop voice search, leave the control, lose the connection, or background the app. |
-| **Background connection** | An Android connected-device foreground service keeps Taprol visible to Android while the app is in the background. The client answers TV heartbeat pings and reconnects after missed heartbeats. The notification is removed when Taprol returns to the foreground or closes. |
+| **Background connection** | An Android connected-device foreground service keeps Taprol visible to Android while the app is in the background and connected. The client answers TV heartbeat pings and reconnects after missed heartbeats. The controls notification is shown only during a live TV connection and is removed when Taprol returns to the foreground or closes. |
 
 ---
 
