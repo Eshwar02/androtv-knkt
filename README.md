@@ -168,7 +168,7 @@ flowchart LR
 | Layer | Technology |
 |---|---|
 | **App framework** | Flutter (Material 3) |
-| **Glass and artwork** | `liquid_glass_fx` for refraction on Power and Mute, `liquid_glass_renderer` for the dock, `glass_kit` for frosted sheets, `liquid_glass_toolkit` for press springs, and `flutter_svg` for controls |
+| **Glass and artwork** | `liquid_glass_fx` for refraction on Power and Mute, `liquid_glass_toolkit` for the dock and press springs, `glass_kit` for frosted sheets and the dock fallback, and `flutter_svg` for controls |
 | **Language** | Dart 3 + Kotlin (small Android bridge) |
 | **Transport** | TLS over local network, `dart:io` `SecureSocket` |
 | **Discovery** | mDNS `_androidtvremote2._tcp.local` and optional `_googlecast._tcp.local` via `multicast_dns` |

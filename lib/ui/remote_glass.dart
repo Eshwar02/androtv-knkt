@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:glass_kit/glass_kit.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as renderer;
+import 'package:liquid_glass_toolkit/liquid_glass_toolkit.dart' as toolkit;
 
 import 'liquid_glass.dart';
 
@@ -31,17 +31,26 @@ class RemoteGlassSurface extends StatelessWidget {
     final scheme = theme.colorScheme;
     final rim = BorderRadius.circular(radius);
     if (!contrast && refract && ui.ImageFilter.isShaderFilterSupported) {
-      return renderer.LiquidGlass.withOwnLayer(
-        shape: renderer.LiquidRoundedRectangle(borderRadius: radius),
-        settings: renderer.LiquidGlassSettings(
-          glassColor: dark ? const Color(0x80222630) : const Color(0xA8FFFFFF),
+      return toolkit.LiquidGlassSurface(
+        borderRadius: rim,
+        padding: padding,
+        foregroundColor: scheme.onSurface,
+        quality: toolkit.LiquidGlassQuality.premium,
+        style: toolkit.LiquidGlassStyle(
+          tintColor: dark ? const Color(0xFF222630) : Colors.white,
+          opacity: dark ? 0.50 : 0.66,
           blur: 8,
           thickness: 9,
-          lightIntensity: 0.34,
-          chromaticAberration: 0,
+          refractionStrength: 0.22,
+          dispersion: 0,
           saturation: 1.15,
+          highlightOpacity: 0.34,
+          rimLightIntensity: 0.42,
+          specularIntensity: 0.25,
+          shadowBlur: 15,
+          shadowOffset: const Offset(0, 5),
         ),
-        child: Padding(padding: padding, child: child),
+        child: child,
       );
     }
     if (!contrast && blur) {
