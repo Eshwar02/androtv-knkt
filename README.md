@@ -8,7 +8,7 @@
 
 ### An Android TV and Google TV remote over Wi-Fi
 
-A local-first Android app that turns your phone into a complete **Android TV / Google TV** remote with a gesture touchpad, gyroscope air mouse, presenter controls, voice assistant, phone keyboard text entry, app launcher, game controls, and Cast sharing — all over your own Wi-Fi.
+A local-first Android app that turns your phone into a complete **Android TV / Google TV** remote with a gesture touchpad, gyroscope air mouse, presenter controls, voice assistant, phone keyboard text entry, app launcher, and Cast sharing — all over your own Wi-Fi.
 
 <br/>
 
@@ -55,7 +55,6 @@ Built carefully for low-end phones:
 | 📺 | **Cast to TV** | Send a direct media URL or pick a local video/audio/image and play it on Chromecast built-in TVs with play/pause, seek, stop, and volume controls. |
 | ⌨️ | **Phone keyboard for TV** | Type into the TV's focused text or number field with IME batch edits; shows a helper message and opens the keyboard when the TV requests text entry. |
 | 🧩 | **TV app launcher** | Browse bundled app artwork in Apps, launch supported titles from the phone, or open the TV’s app drawer. |
-| 🕹️ | **Game controls** | On-screen virtual joystick (8-way including diagonals), face/shoulder buttons, Select/Start, haptics, and hold-for-long-press game input. |
 | 🎨 | **Remote UI** | Solid buttons, custom SVG controls, a card-free app grid, and short Android haptic taps. Power and Mute follow TV reports when available. System, Light, Dark, High Contrast and reduced motion are supported. |
 | 🔐 | **Pinned local TLS** | Pair once with the 6-character TV code; the TV certificate is pinned and stored in Android secure storage. Every command stays encrypted on your LAN. |
 | 🔔 | **Background TV controls** | While Taprol is in the background and connected to a TV, an ongoing Android notification offers Power, Mute, and Play/Pause actions. It disappears when disconnected, when Taprol returns to the foreground, or when the app closes. Notification permission is requested on Android 13 and newer. |
@@ -100,16 +99,6 @@ Built for talks and slideshows.
 <tr>
 <td width="33%" valign="top">
 
-### 🕹️ Games
-All game controls live on the phone.
-- 8-way virtual joystick
-- Face + shoulder buttons
-- Select / Start
-- Hold for continuous actions
-
-</td>
-<td width="33%" valign="top">
-
 ### ⌨️ Keyboard & Apps
 Phone input and quick launches.
 - Types into focused TV fields
@@ -140,7 +129,7 @@ flowchart LR
   subgraph Phone["📱 Android Phone — Flutter + Kotlin"]
     direction TB
     S["Welcome and TV search"] --> UI["Remote · Apps · Cast"]
-    UI --> MAP["Input mappers & detectors<br/>swipe · gyro · flick · joystick · voice"]
+    UI --> MAP["Input mappers & detectors<br/>swipe · gyro · flick · voice"]
     MAP --> PROTO["Remote v2 protobuf<br/>keys · IME · apps · voice · ping"]
     PROTO --> TLS["One pinned TLS session per connected TV"]
     NAT["MainActivity<br/>mDNS lock · sensors · mic · keep-screen-on · file picker"] -. MethodChannel .-> UI
@@ -154,7 +143,7 @@ flowchart LR
 ### How a command travels
 
 1. **Input** — a touch gesture, gyro sample, button press, or microphone chunk is captured.
-2. **Mapping** — motion mappers turn gestures/tilt/joystick drags into rate-limited `RemoteKey` commands (`DPAD_*` including diagonals, `PAGE_UP/DOWN`, gamepad keys, etc.).
+2. **Mapping** — motion mappers turn gestures and tilt into rate-limited `RemoteKey` commands (`DPAD_*`, `PAGE_UP/DOWN`, etc.).
 3. **Encoding** — `GoogleTvProtocol` serializes protobuf messages (keys, IME batch edits, app launches, voice, ping) and applies varint length framing; Cast uses its own Cast v2 framing.
 4. **Transport** — `GoogleTvRemoteClient` writes frames over the pinned TLS connection to the TV.
 5. **Response handling** — configure handshakes, ping requests, voice-session events, power and mute reports, focused IME fields, and current app packages are read back and answered automatically.
@@ -266,14 +255,13 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 │   │   └── tv_device.dart                # Discovered TV model
 │   ├── screens/
 │   │   ├── splash_screen.dart            # Welcome and network TV search
-│   │   ├── remote_screen.dart            # Remote, trackpad, presenter, games & voice UI
+│   │   ├── remote_screen.dart            # Remote, trackpad, presenter & voice UI
 │   │   ├── tv_settings_screen.dart       # TV picker, profiles and rename dialog
 │   │   ├── keyboard_screen.dart          # Phone keyboard -> TV IME text entry
 │   │   ├── apps_screen.dart              # Suggested apps + TV app drawer launcher
 │   │   └── cast_screen.dart              # Cast URL/file picker + playback controls
 │   ├── input/
 │   │   ├── input_pad.dart                # Multiplexed touch gesture surface
-│   │   ├── game_joystick.dart            # Virtual 8-way joystick -> D-pad keys
 │   │   ├── motion_mapper.dart            # Gesture deltas -> rate-limited D-pad/page keys
 │   │   ├── gyro_pointer.dart             # Gyroscope -> pointer delta math
 │   │   ├── flick_detector.dart           # Gyro flick -> next/previous slide
@@ -317,7 +305,7 @@ Current checks cover:
 - Remote v2 protobuf key encoding, framing, configuration, ping, voice, IME text edits and app launch parsing
 - Cast v2 framing, receiver/media messages, and local HTTP Range media serving
 - Pairing protocol and RSA identity generation
-- Motion mapping, page scrolling, gyroscope math, flick detection, and virtual joystick mapping
+- Motion mapping, page scrolling, gyroscope math, and flick detection
 - Splash, keyboard, and apps screens on small high-text-scale layouts + splash navigation
 
 Run device checks for TV reporting, audio capture and haptics. Widget tests cannot reproduce real TV responses or measure Android GPU performance.
@@ -337,7 +325,6 @@ Run device checks for TV reporting, audio capture and haptics. Widget tests cann
 - **Installed apps:** Remote v2 exposes app-launch requests but no installed-app inventory endpoint. The launcher shows suggested apps and opens the TV's own app drawer for everything else installed.
 - **TV keyboard:** Text injection depends on the TV's focused IME field reporting status; the keyboard screen auto-opens when the TV sends an IME show request and includes a keyboard shortcut in the Settings menu.
 - **Cast:** Requires a TV with Chromecast built-in on the same Wi-Fi; the phone must stay reachable while streaming a local file. Cast v2 uses TLS to the TV but is not certificate-pinned like the Remote v2 pairing session.
-- **Games:** Game controls map to standard Remote v2 gamepad key codes and D-pad directions (no analog stick, motion, or Bluetooth HID).
 
 ---
 
@@ -357,7 +344,6 @@ Run device checks for TV reporting, audio capture and haptics. Widget tests cann
 - [x] Cast media URLs and local files to Chromecast built-in TVs
 - [x] Text entry / IME keyboard integration
 - [x] TV app launcher with suggested apps + app drawer shortcut
-- [x] Game controls with virtual joystick and held buttons
 - [x] Long-press held controls (`START_LONG` / `END_LONG`)
 - [ ] Customizable trackpad sensitivity and key layouts
 - [ ] Optional Bluetooth HID pointer path
