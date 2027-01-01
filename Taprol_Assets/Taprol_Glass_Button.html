@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taprol · Glass power button</title>
+<style>
+:root{color-scheme:dark; font-family:system-ui,-apple-system,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;overflow:hidden;background:#111c2c;color:#f2f7ff}
+.scene{position:fixed;inset:0;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at 25% 76%,#13253c 0%,transparent 65%),radial-gradient(ellipse at 78% 25%,#244261 0%,transparent 60%),#101a2b}
+.scene:before,.scene:after{content:"";position:absolute;width:clamp(220px,55vw,640px);aspect-ratio:1;border-radius:44%;transform:rotate(35deg);filter:blur(5px);opacity:.85}
+.scene:before{background:linear-gradient(135deg,#0e6df9,#28dae9 63%,#aae9ff);top:12%;left:calc(50% - 370px)}
+.scene:after{background:linear-gradient(145deg,#b3c5dc,#7397c1 35%,#344776);bottom:3%;right:calc(50% - 340px)}
+.demo{position:relative;display:grid;justify-items:center;gap:22px;padding:36px}
+.glass{--x:50%;--y:15%;--rx:0deg;--ry:0deg;--scale:1;appearance:none;position:relative;width:124px;height:124px;border-radius:40px;border:1px solid rgba(255,255,255,.47);padding:0;display:grid;place-items:center;isolation:isolate;cursor:pointer;color:#f5faff;background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(255,255,255,.065) 50%,rgba(255,255,255,.18));backdrop-filter:blur(22px) saturate(175%) brightness(1.13);-webkit-backdrop-filter:blur(22px) saturate(175%) brightness(1.13);box-shadow:0 18px 40px #06172770,inset 0 1px 2px #ffffffaa,inset 0 -2px 4px #ffffff32,inset 1px 0 5px #fff4;transform:perspective(600px) rotateX(var(--rx)) rotateY(var(--ry)) scale(var(--scale));transition:transform .19s cubic-bezier(.2,.8,.25,1.4),color .25s,box-shadow .25s,background .25s;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.glass:before{content:"";position:absolute;inset:1px;border-radius:inherit;z-index:-1;pointer-events:none;background:radial-gradient(circle at var(--x) var(--y),#ffffff65,transparent 59%);opacity:.7}
+.glass:after{content:"";position:absolute;inset:3px;border-radius:inherit;pointer-events:none;border:1px solid #ffffff1f;box-shadow:inset 0 0 12px #ffffff1a}
+.glass svg{width:46px;height:46px;filter:drop-shadow(0 2px 3px #101f3855);transition:transform .2s,color .25s}
+.glass:hover{--scale:1.045}
+.glass:active{--scale:.94}
+.glass:focus-visible{outline:3px solid #b3e5ff;outline-offset:6px}
+.glass[aria-pressed=true]{color:#e8ffff;background:linear-gradient(140deg,#c5ffff66,#087cbf40 65%,#8bd9ff55);box-shadow:0 14px 38px #00395965,inset 0 1px 3px #fff9,inset 0 -2px 6px #90eafa77}
+.glass[aria-pressed=true] svg{filter:drop-shadow(0 0 8px #67e8ff90)}
+.status{margin:0;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;letter-spacing:.01em;color:#e5f0ff;background:#0b122653;padding:9px 14px;border-radius:30px;backdrop-filter:blur(10px)}
+.dot{width:8px;height:8px;border-radius:50%;background:#a6b2c5;transition:background .2s,box-shadow .2s}
+.demo.on .dot{background:#8af4ce;box-shadow:0 0 10px #8af4ce77}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}.glass{transform:none!important}}
+@media(max-width:500px){.scene:before{left:-30%;top:18%}.scene:after{right:-30%;bottom:16%}}
+</style>
+</head>
+<body>
+<div class="scene" aria-hidden="true"></div>
+<main class="demo">
+<button class="glass" type="button" aria-label="Toggle TV power (demo)" aria-pressed="false">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
+</button>
+<p class="status" role="status"><span class="dot" aria-hidden="true"></span><span id="state">Power off</span></p>
+</main>
+<script>
+const button=document.querySelector('.glass'),demo=document.querySelector('.demo'),state=document.querySelector('#state');
+button.addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;const r=button.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;button.style.setProperty('--x',x*100+'%');button.style.setProperty('--y',y*100+'%');button.style.setProperty('--rx',(0.5-y)*9+'deg');button.style.setProperty('--ry',(x-.5)*9+'deg')});
+button.addEventListener('pointerleave',()=>{['--x','--y','--rx','--ry'].forEach(p=>button.style.removeProperty(p))});
+button.addEventListener('click',()=>{const on=button.getAttribute('aria-pressed')!=='true';button.setAttribute('aria-pressed',String(on));demo.classList.toggle('on',on);state.textContent=on?'Power on':'Power off';button.dispatchEvent(new CustomEvent('taprol-power',{bubbles:true,detail:{on}}))});
+</script>
+</body>
+</html>

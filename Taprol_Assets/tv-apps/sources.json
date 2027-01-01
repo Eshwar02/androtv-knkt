@@ -1,0 +1,368 @@
+[
+  {
+    "name": "youtube",
+    "package": "com.google.android.youtube.tv",
+    "source": "https://play.google.com/store/apps/details?id=com.google.android.youtube.tv&hl=en&gl=IN",
+    "asset": "youtube.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "youtube-music",
+    "package": "com.google.android.apps.youtube.music",
+    "source": "https://play.google.com/store/apps/details?id=com.google.android.apps.youtube.music&hl=en&gl=IN",
+    "asset": "youtube-music.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "mx-player",
+    "package": "com.mxtech.videoplayer.ad",
+    "source": "https://play.google.com/store/apps/details?id=com.mxtech.videoplayer.ad&hl=en&gl=IN",
+    "asset": "mx-player.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "netflix",
+    "package": "com.netflix.ninja",
+    "source": "https://play.google.com/store/apps/details?id=com.netflix.ninja&hl=en&gl=IN",
+    "asset": "netflix.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "prime-video",
+    "package": "com.amazon.amazonvideo.livingroom",
+    "source": "https://play.google.com/store/apps/details?id=com.amazon.amazonvideo.livingroom&hl=en&gl=IN",
+    "asset": "prime-video.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "disney-plus",
+    "package": "com.disney.disneyplus",
+    "source": "https://play.google.com/store/apps/details?id=com.disney.disneyplus&hl=en&gl=IN",
+    "asset": "disney-plus.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "jiohotstar",
+    "package": "in.startv.hotstar",
+    "source": "https://play.google.com/store/apps/details?id=in.startv.hotstar&hl=en&gl=IN",
+    "asset": "jiohotstar.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "sonyliv",
+    "package": "com.sonyliv",
+    "source": "https://play.google.com/store/apps/details?id=com.sonyliv&hl=en&gl=IN",
+    "asset": "sonyliv.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "zee5",
+    "package": "com.graymatrix.did",
+    "source": "https://play.google.com/store/apps/details?id=com.graymatrix.did&hl=en&gl=IN",
+    "asset": "zee5.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "jio-tv",
+    "package": "com.jio.jioplay.tv",
+    "source": "https://play.google.com/store/apps/details?id=com.jio.jioplay.tv&hl=en&gl=IN",
+    "asset": "jio-tv.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "aha",
+    "package": "ahaflix.tv",
+    "source": "https://play.google.com/store/apps/details?id=ahaflix.tv&hl=en&gl=IN",
+    "asset": "aha.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "sun-nxt",
+    "package": "com.suntv.sunnxt",
+    "source": "https://play.google.com/store/apps/details?id=com.suntv.sunnxt&hl=en&gl=IN",
+    "asset": "sun-nxt.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "spotify",
+    "package": "com.spotify.tv.android",
+    "source": "https://play.google.com/store/apps/details?id=com.spotify.tv.android&hl=en&gl=IN",
+    "asset": "spotify.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "plex",
+    "package": "com.plexapp.android",
+    "source": "https://play.google.com/store/apps/details?id=com.plexapp.android&hl=en&gl=IN",
+    "asset": "plex.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "vlc",
+    "package": "org.videolan.vlc",
+    "source": "https://play.google.com/store/apps/details?id=org.videolan.vlc&hl=en&gl=IN",
+    "asset": "vlc.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "kodi",
+    "package": "org.xbmc.kodi",
+    "source": "https://play.google.com/store/apps/details?id=org.xbmc.kodi&hl=en&gl=IN",
+    "asset": "kodi.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "jellyfin",
+    "package": "org.jellyfin.androidtv",
+    "source": "https://play.google.com/store/apps/details?id=org.jellyfin.androidtv&hl=en&gl=IN",
+    "asset": "jellyfin.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "apple-tv",
+    "package": "com.apple.atve.androidtv.appletv",
+    "source": "https://play.google.com/store/apps/details?id=com.apple.atve.androidtv.appletv&hl=en&gl=IN",
+    "asset": "apple-tv.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "hulu",
+    "package": "com.hulu.plus",
+    "source": "https://play.google.com/store/apps/details?id=com.hulu.plus&hl=en&gl=IN",
+    "asset": "hulu.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "max",
+    "package": "com.wbd.stream",
+    "source": "https://play.google.com/store/apps/details?id=com.wbd.stream&hl=en&gl=IN",
+    "asset": "max.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "paramount-plus",
+    "package": "com.cbs.app",
+    "source": "https://play.google.com/store/apps/details?id=com.cbs.app&hl=en&gl=IN",
+    "asset": "paramount-plus.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "peacock",
+    "package": "com.peacocktv.peacockandroid",
+    "source": "https://play.google.com/store/apps/details?id=com.peacocktv.peacockandroid&hl=en&gl=IN",
+    "asset": "peacock.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "crunchyroll",
+    "package": "com.crunchyroll.crunchyroid",
+    "source": "https://play.google.com/store/apps/details?id=com.crunchyroll.crunchyroid&hl=en&gl=IN",
+    "asset": "crunchyroll.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "twitch",
+    "package": "tv.twitch.android.app",
+    "source": "https://play.google.com/store/apps/details?id=tv.twitch.android.app&hl=en&gl=IN",
+    "asset": "twitch.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "tubi",
+    "package": "com.tubitv",
+    "source": "https://play.google.com/store/apps/details?id=com.tubitv&hl=en&gl=IN",
+    "asset": "tubi.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "pluto-tv",
+    "package": "tv.pluto.android",
+    "source": "https://play.google.com/store/apps/details?id=tv.pluto.android&hl=en&gl=IN",
+    "asset": "pluto-tv.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "discovery-plus",
+    "package": "com.discovery.discoveryplus.mobile",
+    "source": "https://play.google.com/store/apps/details?id=com.discovery.discoveryplus.mobile&hl=en",
+    "asset": "discovery-plus.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "google-tv",
+    "package": "com.google.android.videos",
+    "source": "https://play.google.com/store/apps/details?id=com.google.android.videos&hl=en&gl=IN",
+    "asset": "google-tv.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "youtube-kids",
+    "package": "com.google.android.apps.youtube.kids",
+    "source": "https://play.google.com/store/apps/details?id=com.google.android.apps.youtube.kids&hl=en&gl=IN",
+    "asset": "youtube-kids.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "stremio",
+    "package": "com.stremio.one",
+    "source": "https://play.google.com/store/apps/details?id=com.stremio.one&hl=en&gl=IN",
+    "asset": "stremio.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "amazon-music",
+    "package": "com.amazon.mp3",
+    "source": "https://play.google.com/store/apps/details?id=com.amazon.mp3&hl=en&gl=IN",
+    "asset": "amazon-music.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "tidal",
+    "package": "com.aspiro.tidal",
+    "source": "https://play.google.com/store/apps/details?id=com.aspiro.tidal&hl=en&gl=IN",
+    "asset": "tidal.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "fancode",
+    "package": "com.dream11sportsguru",
+    "source": "https://play.google.com/store/apps/details?id=com.dream11sportsguru&hl=en&gl=IN",
+    "asset": "fancode.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "airtel-xstream",
+    "package": "tv.accedo.airtel.wynk",
+    "source": "https://play.google.com/store/apps/details?id=tv.accedo.airtel.wynk&hl=en&gl=IN",
+    "asset": "airtel-xstream.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "google-photos",
+    "package": "com.google.android.apps.photos",
+    "source": "https://play.google.com/store/apps/details?id=com.google.android.apps.photos&hl=en&gl=IN",
+    "asset": "google-photos.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "puffin-tv-browser",
+    "package": "com.cloudmosa.puffinTV",
+    "source": "https://play.google.com/store/apps/details?id=com.cloudmosa.puffinTV&hl=en&gl=IN",
+    "asset": "puffin-tv-browser.png",
+    "size": [
+      384,
+      384
+    ]
+  },
+  {
+    "name": "google-play",
+    "package": "com.android.vending",
+    "asset": "google-play.svg",
+    "source": "https://iconify.design/icon-sets/logos/google-play-icon/"
+  }
+]
