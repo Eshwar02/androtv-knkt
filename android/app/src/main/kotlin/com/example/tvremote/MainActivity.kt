@@ -292,64 +292,98 @@ class MainActivity : FlutterActivity() {
         if (!hasMicPermission()) return false
         if (capturing) return true
 
-        val minBuffer = AudioRecord.getMinBufferSize(
-            8000,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        if (minBuffer <= 0) return false
         val sources = intArrayOf(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC,
         )
-        var recorder: AudioRecord? = null
-        for (source in sources) {
-            val candidate = try {
-                AudioRecord(
-                    source,
-                    8000,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuffer, 8192),
-                )
-            } catch (_: Exception) {
-                null
+        // Keep the TV stream at 8 kHz even when the phone only records at 16 kHz.
+        for (rate in intArrayOf(8000, 16000)) {
+            val minBuffer = AudioRecord.getMinBufferSize(
+                rate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            if (minBuffer <= 0) continue
+            for (source in sources) {
+                val recorder = try {
+                    AudioRecord(
+                        source,
+                        rate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        maxOf(minBuffer, 8192),
+                    )
+                } catch (_: Exception) {
+                    continue
+                }
+                val started = try {
+                    if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                        false
+                    } else {
+                        recorder.startRecording()
+                        recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (!started) {
+                    recorder.release()
+                    continue
+                }
+                captureAudio(recorder, rate)
+                return true
             }
-            if (candidate != null &&
-                candidate.state == AudioRecord.STATE_INITIALIZED
-            ) {
-                recorder = candidate
-                break
-            }
-            candidate?.release()
         }
-        val activeRecorder = recorder ?: return false
-        try {
-            activeRecorder.startRecording()
-        } catch (_: Exception) {
-            activeRecorder.release()
-            return false
-        }
+        return false
+    }
 
-        audioRecord = activeRecorder
+    private fun captureAudio(recorder: AudioRecord, rate: Int) {
+        audioRecord = recorder
         capturing = true
         captureThread = Thread {
-            val buffer = ByteArray(2048)
+            val stride = rate / 8000
+            val samples = ShortArray(1024 * stride)
+            var pending: Int? = null
             while (capturing) {
                 val read = try {
-                    activeRecorder.read(buffer, 0, buffer.size)
+                    recorder.read(samples, 0, samples.size)
                 } catch (_: Exception) {
-                    -1
+                    AudioRecord.ERROR_INVALID_OPERATION
                 }
-                if (read > 0) {
-                    val chunk = buffer.copyOf(read)
-                    mainHandler.post { if (capturing) voiceSink?.success(chunk) }
-                } else if (read < 0) {
+                if (read < 0) {
+                    mainHandler.post {
+                        if (audioRecord === recorder) {
+                            stopCapture()
+                            voiceSink?.error("MIC_CAPTURE", "Phone microphone stopped recording.", null)
+                        }
+                    }
                     break
+                }
+                if (read == 0) continue
+                val output = ByteArray((read + 1) * 2)
+                var written = 0
+                for (i in 0 until read) {
+                    var value = samples[i].toInt()
+                    if (stride == 2) {
+                        val previous = pending
+                        if (previous == null) {
+                            pending = value
+                            continue
+                        }
+                        value = (previous + value) / 2
+                        pending = null
+                    }
+                    output[written++] = value.toByte()
+                    output[written++] = (value shr 8).toByte()
+                }
+                if (written > 0) {
+                    val pcm = output.copyOf(written)
+                    mainHandler.post {
+                        if (audioRecord === recorder) voiceSink?.success(pcm)
+                    }
                 }
             }
         }.also { it.start() }
-        return true
     }
 
     private fun stopCapture() {

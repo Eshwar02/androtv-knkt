@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../app_brand.dart';
 import '../models/tv_device.dart';
 import 'google_tv_protocol.dart';
 import 'google_tv_pairing_protocol.dart';
@@ -534,7 +535,7 @@ class GoogleTvRemoteClient {
       _pairingServerCertificate = serverCertificate;
 
       await _sendPairingMessage(
-        GoogleTvPairingProtocol.pairingRequest('TV Remote'),
+        GoogleTvPairingProtocol.pairingRequest(appName),
       );
       await _expectPairingField(GoogleTvPairingProtocol.pairingRequestAckField);
       await _sendPairingMessage(GoogleTvPairingProtocol.options());
@@ -606,10 +607,16 @@ class GoogleTvRemoteClient {
   /// Sends KEYCODE_SEARCH to open the TV assistant and waits for the TV to
   /// create a voice session. Returns the session id to stream audio against.
   Future<int> startVoice({
-    Duration timeout = const Duration(seconds: 3),
+    Duration timeout = const Duration(seconds: 5),
   }) async {
     if (_socket == null && _device == null) {
       throw StateError('Connect and pair with a TV before sending commands.');
+    }
+    await _preparedSocket();
+    if (_activeFeatures & GoogleTvProtocol.featureVoice == 0) {
+      throw const RemoteConnectionException(
+        'This TV does not support voice over the remote connection.',
+      );
     }
     if (_voiceBegin != null || _voiceSessionId != null) {
       throw StateError('A voice session is already active.');
@@ -617,14 +624,18 @@ class GoogleTvRemoteClient {
     final pending = Completer<int>();
     _voiceBegin = pending;
     try {
-      await send(RemoteKey.search);
-      final sessionId = await pending.future.timeout(timeout);
-      _voiceSessionId = sessionId;
-      _voiceBuffer.clear();
+      final results = await Future.wait<Object?>([
+        pending.future.timeout(timeout),
+        _sendEncoded(GoogleTvProtocol.encodeKey(RemoteKey.search), retry: false)
+            .then<Object?>((_) => null),
+      ], eagerError: true);
+      final sessionId = results.first as int;
       await _sendEncoded(
         GoogleTvProtocol.encodeVoiceBegin(sessionId),
         retry: false,
       );
+      _voiceSessionId = sessionId;
+      _voiceBuffer.clear();
       return sessionId;
     } on TimeoutException {
       throw TimeoutException(
