@@ -397,6 +397,9 @@ class TvAppIcon extends StatelessWidget {
                 width: size,
                 height: size,
                 fit: BoxFit.contain,
+                cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
+                    .ceil()
+                    .clamp(1, 192),
                 excludeFromSemantics: true,
                 errorBuilder: (_, __, ___) =>
                     Icon(app.icon, color: app.color, size: size),

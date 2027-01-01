@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/tv_apps.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
-import '../ui/remote_panels.dart';
+import '../ui/haptics.dart';
 
 class AppsScreen extends StatelessWidget {
   const AppsScreen({required this.remote, super.key});
@@ -85,77 +85,100 @@ class _ChannelsPanelState extends State<ChannelsPanel> {
         ? null
         : tvAppNameForPackage(_currentPackage!) ?? _currentPackage;
     final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
-    return CustomScrollView(
-      key: const PageStorageKey('channel-tiles'),
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          sliver: SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: textScale > 1.5 ? 3 : 4,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              mainAxisExtent: 62 + 28 * textScale,
-            ),
-            itemCount: _orderedApps.length,
-            itemBuilder: (context, index) {
-              final app = _orderedApps[index];
-              final active =
-                  _currentPackage != null && app.packageName == _currentPackage;
-              return RemoteButton(
-                label: app.name,
-                color: active ? theme.colorScheme.primaryContainer : null,
-                onPressed: () =>
-                    unawaited(launchTvApp(context, widget.remote, app)),
-                radius: 17,
-                child: Padding(
-                  padding: const EdgeInsets.all(5),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      TvAppIcon(app: app, size: 38),
-                      const SizedBox(height: 4),
-                      Flexible(
-                        child: Text(
-                          app.name,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
+    return Material(
+      type: MaterialType.transparency,
+      child: CustomScrollView(
+        key: const PageStorageKey('channel-tiles'),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            sliver: SliverGrid.builder(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: textScale > 1.5 ? 3 : 4,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 10,
+                mainAxisExtent: 68 + 30 * textScale,
+              ),
+              itemCount: _orderedApps.length,
+              addAutomaticKeepAlives: false,
+              itemBuilder: (context, index) {
+                final app = _orderedApps[index];
+                final active = _currentPackage != null &&
+                    app.packageName == _currentPackage;
+                return Semantics(
+                  label: app.name,
+                  selected: active,
+                  button: true,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    enableFeedback: false,
+                    onTap: () {
+                      Haptics.tap();
+                      unawaited(launchTvApp(context, widget.remote, app));
+                    },
+                    child: ExcludeSemantics(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) => TvAppIcon(
+                              app: app,
+                              size:
+                                  (constraints.maxWidth - 12).clamp(30.0, 58.0),
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: 8),
+                          Flexible(
+                            child: Text(
+                              app.name,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontSize: 11,
+                                height: 1.2,
+                                letterSpacing: 0.18,
+                                fontWeight:
+                                    active ? FontWeight.w700 : FontWeight.w500,
+                                color: active
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Column(
-              children: [
-                if (currentName != null)
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text('On TV now: $currentName'),
-                  ),
-                RemoteButton(
-                  label: 'Open TV app drawer',
-                  onPressed: () => unawaited(_openAllApps()),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 18),
-                    child: Text('Open TV app drawer'),
-                  ),
-                ),
-              ],
+                );
+              },
             ),
           ),
-        ),
-      ],
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                children: [
+                  if (currentName != null)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text('On TV now: $currentName'),
+                    ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Haptics.tap();
+                      unawaited(_openAllApps());
+                    },
+                    style: TextButton.styleFrom(enableFeedback: false),
+                    icon: const Icon(Icons.apps_rounded, size: 18),
+                    label: const Text('Open TV app drawer'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
