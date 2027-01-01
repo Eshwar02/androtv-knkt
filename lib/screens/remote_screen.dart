@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import '../app_brand.dart';
 import '../app_settings.dart';
 import '../data/tv_apps.dart';
-import '../input/game_joystick.dart';
 import '../input/input_pad.dart';
 import '../input/presenter_pad.dart';
 import '../input/sensor_input.dart';
@@ -35,7 +34,7 @@ import 'cast_screen.dart';
 import 'keyboard_screen.dart';
 import 'tv_settings_screen.dart';
 
-enum _RemoteMode { buttons, trackpad, presenter, games }
+enum _RemoteMode { buttons, trackpad, presenter }
 
 enum _RemoteTab {
   remote('Remote', 'smartphone'),
@@ -115,8 +114,6 @@ class _RemoteScreenState extends State<RemoteScreen>
   Timer? _presenterTicker;
   bool _imeActive = false;
   String? _lastAutoKeyboardKey;
-  RemoteKey? _joystickDirection;
-  final Set<RemoteKey> _heldGameKeys = {};
   bool _foreground = true;
   bool _backgroundControlsActive = false;
   bool _notificationServiceStarted = false;
@@ -265,7 +262,6 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   void _setMode(_RemoteMode mode) {
     if (_mode == mode) return;
-    if (_mode == _RemoteMode.games) _releaseGameplay();
     if (_voiceRemote != null) unawaited(_stopVoice());
     setState(() {
       _mode = mode;
@@ -278,8 +274,7 @@ class _RemoteScreenState extends State<RemoteScreen>
     });
     unawaited(
       SystemControl.setKeepScreenOn(
-        _tab == _RemoteTab.remote &&
-            (mode == _RemoteMode.presenter || mode == _RemoteMode.games),
+        _tab == _RemoteTab.remote && mode == _RemoteMode.presenter,
       ),
     );
   }
@@ -440,7 +435,6 @@ class _RemoteScreenState extends State<RemoteScreen>
       _pausedAt ??= DateTime.now();
       _backgroundControlsActive = _selectedDevice != null;
       _syncBackgroundNotification(start: true);
-      _releaseGameplay();
       unawaited(_stopVoice());
       if (_presenterTimerRunning) _togglePresenterTimer();
     } else if (state == AppLifecycleState.resumed) {
@@ -520,53 +514,6 @@ class _RemoteScreenState extends State<RemoteScreen>
       await _handlePairingRequired(session);
     } catch (error) {
       _hintInputOnce('Command failed: $error');
-    }
-  }
-
-  Future<void> _gameKeyDown(RemoteKey key) async {
-    if (_heldGameKeys.contains(key)) return;
-    Haptics.tap();
-    if (!_remote.isConnected) {
-      _hintInputOnce('Find and pair with a TV before using the remote.');
-      return;
-    }
-    final session = _activeSession;
-    _heldGameKeys.add(key);
-    try {
-      await session.remote.send(key, direction: RemoteDirection.startLong);
-    } catch (error) {
-      if (!identical(session, _activeSession)) return;
-      _heldGameKeys.remove(key);
-      if (error is PairingRequiredException) {
-        await _handlePairingRequired(session);
-      } else {
-        _hintInputOnce('Game control failed: $error');
-      }
-    }
-  }
-
-  Future<void> _gameKeyUp(RemoteKey key) async {
-    if (!_heldGameKeys.remove(key)) return;
-    if (!_remote.isConnected) return;
-    try {
-      await _remote.send(key, direction: RemoteDirection.endLong);
-    } catch (_) {
-      // Connection may have closed while the button was held.
-    }
-  }
-
-  void _onJoystickDirection(RemoteKey? next) {
-    if (_joystickDirection == next) return;
-    final previous = _joystickDirection;
-    _joystickDirection = next;
-    if (previous != null) unawaited(_gameKeyUp(previous));
-    if (next != null) unawaited(_gameKeyDown(next));
-  }
-
-  void _releaseGameplay() {
-    _joystickDirection = null;
-    for (final key in _heldGameKeys.toList()) {
-      unawaited(_gameKeyUp(key));
     }
   }
 
@@ -730,7 +677,6 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   Future<void> _activate(_TvSession session) async {
     if (identical(session, _activeSession)) return;
-    _releaseGameplay();
     setState(() {
       _activeSession = session;
       _imeActive = false;
@@ -966,7 +912,6 @@ class _RemoteScreenState extends State<RemoteScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(TvRemoteNotification.stop());
-    _releaseGameplay();
     _voiceTimeout?.cancel();
     _presenterTicker?.cancel();
     unawaited(_stopVoice(redraw: false));
@@ -984,7 +929,6 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   void _goToTab(_RemoteTab tab) {
     if (_tab == tab) return;
-    if (_mode == _RemoteMode.games) _releaseGameplay();
     if (_voiceRemote != null) unawaited(_stopVoice());
     final direction = tab.index > _tab.index ? 1.0 : -1.0;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -1003,8 +947,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       _sectionMotion.forward(from: 0);
     }
     unawaited(SystemControl.setKeepScreenOn(
-      tab == _RemoteTab.remote &&
-          (_mode == _RemoteMode.presenter || _mode == _RemoteMode.games),
+      tab == _RemoteTab.remote && _mode == _RemoteMode.presenter,
     ));
   }
 
@@ -1356,7 +1299,6 @@ class _RemoteScreenState extends State<RemoteScreen>
             _RemoteMode.buttons => const SizedBox.shrink(),
             _RemoteMode.trackpad => _buildTrackpad(),
             _RemoteMode.presenter => _buildPresenter(palette),
-            _RemoteMode.games => _buildGames(palette),
           },
         ),
       ],
@@ -1411,7 +1353,6 @@ class _RemoteScreenState extends State<RemoteScreen>
       (_RemoteMode.buttons, 'Buttons', 'circle-dot'),
       (_RemoteMode.trackpad, 'Trackpad', 'touchpad'),
       (_RemoteMode.presenter, 'Presenter', 'monitor-play'),
-      (_RemoteMode.games, 'Games', 'gamepad-2'),
     ];
     final colors = Theme.of(context).colorScheme;
     return Align(
@@ -1436,8 +1377,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                     onPressed: () => _setMode(mode),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: mode == _RemoteMode.presenter ||
-                              mode == _RemoteMode.games
+                      child: mode == _RemoteMode.presenter
                           ? Text(label)
                           : tv.ControlIcon(icon, size: 20),
                     ),
@@ -1700,316 +1640,6 @@ class _RemoteScreenState extends State<RemoteScreen>
           );
         },
       );
-
-  Widget _buildGames(LiquidGlassPalette palette) {
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            GlassButton(
-              tooltip: 'Back',
-              borderRadius: BorderRadius.circular(999),
-              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-              onPressed: () => _send(RemoteKey.back),
-              child: Icon(Icons.arrow_back, size: 21, color: palette.text),
-            ),
-            const SizedBox(width: 8),
-            GlassButton(
-              tooltip: 'Home',
-              borderRadius: BorderRadius.circular(999),
-              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-              onPressed: () => _send(RemoteKey.home),
-              child: Icon(
-                Icons.home_outlined,
-                size: 21,
-                color: palette.text,
-              ),
-            ),
-            const SizedBox(width: 8),
-            GlassButton(
-              tooltip: 'Play or pause',
-              tone: GlassTone.purple,
-              borderRadius: BorderRadius.circular(999),
-              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-              onPressed: () => _send(RemoteKey.playPause),
-              child: Icon(
-                Icons.play_arrow,
-                size: 21,
-                color: palette.foregroundFor(tone: GlassTone.purple),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final side = math.min(
-                constraints.maxWidth * 0.46,
-                constraints.maxHeight - 28,
-              );
-              final joystickSize = side.clamp(72.0, 230.0);
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          GameJoystick(
-                            size: joystickSize,
-                            onDirectionChanged: _onJoystickDirection,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Joystick',
-                            maxLines: 1,
-                            softWrap: false,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: palette.mutedText,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  SizedBox(width: constraints.maxWidth < 350 ? 4 : 12),
-                  Expanded(
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _buildGameButtons(palette),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Hold buttons for continuous play · Joystick = D-pad',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: palette.mutedText,
-            height: 1.2,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildGameButtons(LiquidGlassPalette palette) {
-    Widget hold(
-      String label,
-      RemoteKey key, {
-      String? semanticLabel,
-      double width = 52,
-      double height = 52,
-      Color? color,
-    }) {
-      return _GameButton(
-        label: label,
-        semanticLabel: semanticLabel,
-        width: width,
-        height: height,
-        color: color,
-        onDown: () => unawaited(_gameKeyDown(key)),
-        onUp: () => unawaited(_gameKeyUp(key)),
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            hold('L1', RemoteKey.buttonL1, semanticLabel: 'Left bumper'),
-            const SizedBox(width: 16),
-            hold('R1', RemoteKey.buttonR1, semanticLabel: 'Right bumper'),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            hold('L2', RemoteKey.buttonL2, semanticLabel: 'Left trigger'),
-            const SizedBox(width: 16),
-            hold('R2', RemoteKey.buttonR2, semanticLabel: 'Right trigger'),
-          ],
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: 172,
-          height: 136,
-          child: Stack(
-            children: [
-              Positioned(
-                left: 60,
-                top: 0,
-                child: hold(
-                  'Y',
-                  RemoteKey.buttonY,
-                  semanticLabel: 'Game button Y',
-                  color: const Color(0xFFFFB300),
-                ),
-              ),
-              Positioned(
-                left: 0,
-                top: 42,
-                child: hold(
-                  'X',
-                  RemoteKey.buttonX,
-                  semanticLabel: 'Game button X',
-                  color: const Color(0xFF42A5F5),
-                ),
-              ),
-              Positioned(
-                right: 0,
-                top: 42,
-                child: hold(
-                  'B',
-                  RemoteKey.buttonB,
-                  semanticLabel: 'Game button B',
-                  color: const Color(0xFFEF5350),
-                ),
-              ),
-              Positioned(
-                left: 60,
-                bottom: 0,
-                child: hold(
-                  'A',
-                  RemoteKey.buttonA,
-                  semanticLabel: 'Game button A',
-                  color: const Color(0xFF66BB6A),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            hold(
-              'Sel',
-              RemoteKey.buttonSelect,
-              semanticLabel: 'Select button',
-              width: 72,
-              height: 38,
-            ),
-            const SizedBox(width: 12),
-            hold(
-              'Start',
-              RemoteKey.buttonStart,
-              semanticLabel: 'Start button',
-              width: 72,
-              height: 38,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _GameButton extends StatefulWidget {
-  const _GameButton({
-    required this.label,
-    required this.onDown,
-    required this.onUp,
-    this.semanticLabel,
-    this.width = 52,
-    this.height = 52,
-    this.color,
-  });
-
-  final String label;
-  final String? semanticLabel;
-  final VoidCallback onDown;
-  final VoidCallback onUp;
-  final double width;
-  final double height;
-  final Color? color;
-
-  @override
-  State<_GameButton> createState() => _GameButtonState();
-}
-
-class _GameButtonState extends State<_GameButton> {
-  bool _pressed = false;
-
-  void _down() {
-    if (_pressed) return;
-    setState(() => _pressed = true);
-    widget.onDown();
-  }
-
-  void _up() {
-    if (!_pressed) return;
-    setState(() => _pressed = false);
-    widget.onUp();
-  }
-
-  @override
-  void dispose() {
-    if (_pressed) widget.onUp();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = LiquidGlassPalette.of(context);
-    final foreground = palette.foregroundFor(accent: widget.color);
-    return Semantics(
-      button: true,
-      label: widget.semanticLabel ?? widget.label,
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (_) => _down(),
-        onPointerUp: (_) => _up(),
-        onPointerCancel: (_) => _up(),
-        child: AnimatedScale(
-          scale: _pressed ? 0.94 : 1,
-          duration: const Duration(milliseconds: 70),
-          curve: Curves.easeOut,
-          child: GlassSurface(
-            borderRadius: BorderRadius.circular(widget.height / 2),
-            pressed: _pressed,
-            customAccent: widget.color,
-            child: SizedBox(
-              width: widget.width,
-              height: widget.height,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.3,
-                            color: foreground,
-                          ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _RoundControl extends StatelessWidget {

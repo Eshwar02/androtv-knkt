@@ -184,7 +184,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('game and presenter glass controls render cleanly', (
+  testWidgets('presenter controls render cleanly', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -205,13 +205,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.ensureVisible(find.text('Games'));
-    await tester.tap(find.text('Games'));
-    await tester.pump();
-    expect(find.text('Sel'), findsOneWidget);
-    expect(find.text('Start'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
+    expect(find.text('Games'), findsNothing);
     await tester.ensureVisible(find.text('Presenter'));
     await tester.tap(find.text('Presenter'));
     await tester.pump();
@@ -350,7 +344,8 @@ void main() {
 
     expect(remote.connectCalls, 0);
     expect(find.text('Choose a TV'), findsOneWidget);
-    expect(find.text('192.168.1.20'), findsOneWidget);
+    expect(find.text('moto'), findsOneWidget);
+    expect(find.text('192.168.1.20'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
