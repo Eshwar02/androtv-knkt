@@ -1,134 +1,55 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
+import '../services/tv_discovery.dart';
+import '../ui/haptics.dart';
 import 'remote_screen.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({required this.settings, super.key});
+  const SplashScreen({required this.settings, this.discovery, super.key});
 
   final AppSettings settings;
+  final TvDiscovery? discovery;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
-    with TickerProviderStateMixin {
-  /// How far (logical px) the user must drag up for the sweep to reach the top.
-  static const _dragDistance = 280.0;
+class _SplashScreenState extends State<SplashScreen> {
+  static const _pink = Color(0xFFE31E58);
+  bool _searching = false;
 
-  /// 0 → 1: drag progress, drives the gradient sweep along the remote.
-  late final AnimationController _progress = AnimationController(vsync: this);
+  Future<void> _getStarted() async {
+    if (_searching) return;
+    Haptics.tap();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    setState(() => _searching = true);
 
-  /// 0 → 1: red + green LEDs turning on.
-  late final AnimationController _led = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 700),
-  );
-
-  /// Looping "swipe up" hint while idle.
-  late final AnimationController _hint = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  );
-
-  bool _busy = false;
-  bool _reduceMotion = false;
-  bool _hintInitialized = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (_hintInitialized && reduceMotion == _reduceMotion) return;
-    _hintInitialized = true;
-    _reduceMotion = reduceMotion;
-    _led.duration = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 700);
-    if (reduceMotion) {
-      _hint.stop();
-      _hint.value = 0.5;
-    } else {
-      _hint.value = 0;
-      _hint.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _progress.dispose();
-    _led.dispose();
-    _hint.dispose();
-    super.dispose();
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (_busy) return;
-    _progress.value =
-        (_progress.value - details.delta.dy / _dragDistance).clamp(0.0, 1.0);
-    if (_progress.value >= 1) unawaited(_powerOn());
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    if (_busy) return;
-    final velocity = details.primaryVelocity ?? 0;
-    if (_progress.value > 0.4 || velocity < -900) {
-      unawaited(_powerOn());
-      return;
-    }
-    if (_reduceMotion) {
-      _progress.value = 0;
-    } else {
-      _progress.animateBack(
-        0,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
-  Future<void> _powerOn() async {
-    if (_busy) return;
-    _busy = true;
-    _hint.stop();
-    if (_reduceMotion) {
-      _progress.value = 1;
-      _led.value = 1;
-      HapticFeedback.selectionClick();
-    } else {
-      await _progress.animateTo(
-        1,
-        duration: Duration(
-          milliseconds: (250 + 450 * (1 - _progress.value)).round(),
-        ),
-        curve: Curves.easeOut,
-      );
-      if (!mounted) return;
-      HapticFeedback.mediumImpact();
-      await _led.forward();
-    }
-    if (!mounted) return;
-    await Future<void>.delayed(
-      _reduceMotion
-          ? const Duration(milliseconds: 120)
-          : const Duration(milliseconds: 500),
+    final discovery = widget.discovery ?? TvDiscovery();
+    final scan = Future.sync(
+      () => discovery.discover(scanDuration: const Duration(seconds: 3)),
     );
+    try {
+      await scan;
+    } catch (_) {
+      // The remote consumes the same result and presents any discovery error.
+    }
     if (!mounted) return;
-    final transition = _reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 500);
+
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
-        transitionDuration: transition,
-        pageBuilder: (_, __, ___) => RemoteScreen(settings: widget.settings),
-        transitionsBuilder: (_, animation, __, child) => _reduceMotion
-            ? child
-            : FadeTransition(opacity: animation, child: child),
+        transitionDuration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 240),
+        pageBuilder: (context, animation, secondaryAnimation) => RemoteScreen(
+          settings: widget.settings,
+          discovery: discovery,
+          initialDiscovery: scan,
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }
@@ -136,376 +57,224 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final palette = _SplashPalette.of(
-      context,
-      highContrast: widget.settings.highContrast,
-    );
-    return Scaffold(
-      backgroundColor: palette.background,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _progress,
-              builder: (_, __) => CustomPaint(
-                painter: _ScreenSweepPainter(_progress.value, palette),
-              ),
-            ),
-          ),
-          SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final height = constraints.maxHeight;
-                final textScale = MediaQuery.textScalerOf(
-                  context,
-                ).scale(1.0).clamp(1.0, 2.0);
-                final bottomArea =
-                    ((height * 0.2).clamp(112.0, 148.0) * textScale).clamp(
-                      108.0,
-                      height * 0.45,
-                    );
-                final remoteHeight = math.min(
-                  300.0,
-                  math.max(96.0, height - bottomArea - 24.0),
-                );
-                final remoteWidth = remoteHeight * 0.4;
-                final scale = remoteHeight / 300.0;
-
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: _onDragUpdate,
-                  onVerticalDragEnd: _onDragEnd,
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: Center(
-                          child: Semantics(
-                            label: 'TV remote',
-                            image: true,
-                            child: ExcludeSemantics(
-                              child: AnimatedBuilder(
-                                animation: Listenable.merge([_progress, _led]),
-                                builder: (_, __) {
-                                  final progress = _progress.value;
-                                  return Transform.translate(
-                                    offset: Offset(
-                                      0,
-                                      -progress * 36 * scale,
-                                    ),
-                                    child: Transform.scale(
-                                      scale: 1 + 0.05 * progress,
-                                      child: SizedBox(
-                                        width: remoteWidth,
-                                        height: remoteHeight,
-                                        child: CustomPaint(
-                                          painter: _RemotePainter(
-                                            _led.value,
-                                            palette,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
+    final dark = theme.brightness == Brightness.dark;
+    final highContrast = widget.settings.highContrast;
+    final background = highContrast
+        ? theme.colorScheme.surface
+        : dark
+            ? const Color(0xFF202127)
+            : const Color(0xFFE5E5E8);
+    final foreground = highContrast
+        ? theme.colorScheme.onSurface
+        : dark
+            ? const Color(0xFFF5F5F7)
+            : const Color(0xFF17171B);
+    final accent = highContrast
+        ? theme.colorScheme.primary
+        : dark
+            ? const Color(0xFFFF719A)
+            : _pink;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          .copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: background,
+      ),
+      child: Scaffold(
+        backgroundColor: background,
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final height = constraints.maxHeight;
+                  final artworkSize = math
+                      .min(
+                        constraints.maxWidth - 40,
+                        height * 0.39,
+                      )
+                      .clamp(0.0, 320.0)
+                      .toDouble();
+                  return AnimatedSwitcher(
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    child: SingleChildScrollView(
+                      key: ValueKey(_searching),
+                      padding: EdgeInsets.fromLTRB(24, height * 0.19, 24, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: SizedBox.square(
+                              dimension: artworkSize,
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: _SplashArtwork(
+                                    searching: _searching,
+                                    foreground: foreground,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      SizedBox(
-                        height: bottomArea,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (_reduceMotion)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                child: Text(
-                                  'Swipe up or tap to open the remote',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: palette.foreground),
-                                ),
-                              )
-                            else
-                              AnimatedBuilder(
-                                animation: Listenable.merge([
-                                  _hint,
-                                  _progress,
-                                ]),
-                                builder: (_, __) {
-                                  final wave =
-                                      1 - (2 * _hint.value - 1).abs();
-                                  final fade =
-                                      (1 - _progress.value * 3).clamp(
-                                        0.0,
-                                        1.0,
-                                      );
-                                  return Opacity(
-                                    opacity: 0.85 * fade,
-                                    child: Transform.translate(
-                                      offset: Offset(0, -10 * wave),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.keyboard_arrow_up,
-                                            color: palette.foreground,
-                                          ),
-                                          Text(
-                                            'Swipe up',
-                                            style: TextStyle(
-                                              color: palette.foreground,
-                                            ),
-                                          ),
-                                        ],
+                          SizedBox(height: height * 0.035),
+                          Semantics(
+                            header: true,
+                            liveRegion: _searching,
+                            child: Text(
+                              _searching
+                                  ? 'Searching your network for smart TVs…'
+                                  : 'Control your smart TV with your phone',
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                color: foreground,
+                                fontWeight: FontWeight.w700,
+                                height: 1.2,
+                                letterSpacing: -0.35,
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: height * 0.10),
+                          Center(
+                            child: _searching
+                                ? ExcludeSemantics(
+                                    child: SizedBox.square(
+                                      dimension: 40,
+                                      child: CircularProgressIndicator(
+                                        color: accent,
+                                        strokeWidth: 2.5,
+                                        strokeCap: StrokeCap.round,
+                                        value: reduceMotion ? 0.75 : null,
                                       ),
                                     ),
-                                  );
-                                },
-                              ),
-                            TextButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => unawaited(_powerOn()),
-                              style: TextButton.styleFrom(
-                                foregroundColor: theme.colorScheme.primary,
-                              ),
-                              child: const Text('Tap to open remote'),
-                            ),
-                          ],
-                        ),
+                                  )
+                                : OutlinedButton(
+                                    onPressed: _getStarted,
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: foreground,
+                                      side: BorderSide(color: accent),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(9),
+                                      ),
+                                      minimumSize: const Size(196, 48),
+                                      textStyle: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    child: const Text('Get Started'),
+                                  ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                );
-              },
+                    ),
+                  );
+                },
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _SplashPalette {
-  const _SplashPalette({
-    required this.background,
-    required this.body,
-    required this.border,
-    required this.button,
-    required this.dpadOuter,
-    required this.ledRed,
-    required this.ledGreen,
-    required this.ledOff,
-    required this.sweepRed,
-    required this.sweepGreen,
-    required this.foreground,
-    required this.highContrast,
-  });
+class _SplashArtwork extends CustomPainter {
+  const _SplashArtwork({required this.searching, required this.foreground});
 
-  factory _SplashPalette.of(
-    BuildContext context, {
-    required bool highContrast,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    if (!highContrast) {
-      return _SplashPalette(
-        background: scheme.surface,
-        body: const Color(0xFF161616),
-        border: const Color(0xFF2E2E2E),
-        button: const Color(0xFF262626),
-        dpadOuter: const Color(0xFF1F1F1F),
-        ledRed: const Color(0xFFFF2D2D),
-        ledGreen: const Color(0xFF22E06B),
-        ledOff: const Color(0xFF2A2A2A),
-        sweepRed: const Color(0xFFFF2D2D),
-        sweepGreen: const Color(0xFF22E06B),
-        foreground: scheme.onSurface,
-        highContrast: false,
-      );
-    }
-    final green = dark
-        ? const Color(0xFF22E06B)
-        : const Color(0xFF007A33);
-    return _SplashPalette(
-      background: scheme.surface,
-      body: scheme.surface,
-      border: scheme.onSurface,
-      button: scheme.primary,
-      dpadOuter: scheme.surface,
-      ledRed: scheme.error,
-      ledGreen: green,
-      ledOff: scheme.outline,
-      sweepRed: scheme.error,
-      sweepGreen: green,
-      foreground: scheme.onSurface,
-      highContrast: true,
-    );
-  }
-
-  final Color background;
-  final Color body;
-  final Color border;
-  final Color button;
-  final Color dpadOuter;
-  final Color ledRed;
-  final Color ledGreen;
-  final Color ledOff;
-  final Color sweepRed;
-  final Color sweepGreen;
+  final bool searching;
   final Color foreground;
-  final bool highContrast;
-}
-
-/// Full-screen version of the remote splash gradient sweep.
-///
-/// Uses the exact same gradient stops, alpha values, band proportion and
-/// bottom-to-top travel as the original remote-only sweep, scaled precisely
-/// to the whole screen and clipped to its bounds.
-class _ScreenSweepPainter extends CustomPainter {
-  _ScreenSweepPainter(this.progress, this.palette);
-
-  final double progress;
-  final _SplashPalette palette;
-
-  /// Same band-to-device ratio as the original 110 / 300 remote sweep.
-  static const _bandRatio = 110.0 / 300.0;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (progress <= 0 || size.isEmpty) return;
-    final p = progress.clamp(0.0, 1.0);
-    final bandHeight = size.height * _bandRatio;
-    final top = size.height - p * (size.height + bandHeight);
-    final rect = Rect.fromLTWH(0, top, size.width, bandHeight);
-
+    if (size.isEmpty) return;
     canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.drawRect(
-      rect,
+    canvas.scale(size.width / 280, size.height / 280);
+    const center = Offset(140, 140);
+    final halo = Paint()..color = foreground.withValues(alpha: 0.035);
+    for (final radius in searching ? [128.0, 96.0, 64.0] : [126.0]) {
+      canvas.drawCircle(center, radius, halo);
+    }
+    if (searching) {
+      _drawRemote(canvas, center, 0);
+    } else {
+      _drawTv(canvas);
+      _drawRemote(canvas, const Offset(186, 183), 0.14);
+    }
+    canvas.restore();
+  }
+
+  void _drawTv(Canvas canvas) {
+    const frame = Rect.fromLTWH(8, 45, 264, 151);
+    final bezel = RRect.fromRectAndRadius(frame, const Radius.circular(7));
+    canvas.drawShadow(Path()..addRRect(bezel), Colors.black, 9, true);
+    canvas.drawRRect(bezel, Paint()..color = const Color(0xFF17171B));
+
+    final screen = RRect.fromRectAndRadius(
+      frame.deflate(5),
+      const Radius.circular(3),
+    );
+    canvas.drawRRect(
+      screen,
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            palette.sweepRed.withValues(alpha: 0),
-            palette.sweepRed.withValues(alpha: 0.6),
-            palette.sweepGreen.withValues(alpha: 0.6),
-            palette.sweepGreen.withValues(alpha: 0),
-          ],
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFFF326C), Color(0xFF9E0C3E)],
+        ).createShader(screen.outerRect),
+    );
+
+    final tile = Paint()..color = const Color(0x45FFFFFF);
+    for (var row = 0; row < 3; row++) {
+      for (var column = 0; column < 6; column++) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(41 + column * 35, 82 + row * 29, 24, 20),
+            const Radius.circular(5),
+          ),
+          tile,
+        );
+      }
+    }
+  }
+
+  void _drawRemote(Canvas canvas, Offset center, double tilt) {
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(tilt);
+    const rect = Rect.fromLTWH(-25, -45, 50, 90);
+    final body = RRect.fromRectAndRadius(rect, const Radius.circular(11));
+    canvas.drawShadow(Path()..addRRect(body), Colors.black, 8, true);
+    canvas.drawRRect(
+      body,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF32353D), Color(0xFF181A20)],
         ).createShader(rect),
     );
+    final button = Paint()..color = const Color(0xFFB6BAC6);
+    canvas.drawCircle(
+        Offset.zero, 13, Paint()..color = const Color(0xFF1B1D23));
+    canvas.drawCircle(Offset.zero, 2, button);
+    for (final point in const [
+      Offset(0, -9),
+      Offset(0, 9),
+      Offset(-9, 0),
+      Offset(9, 0),
+    ]) {
+      canvas.drawCircle(point, 1.1, button);
+    }
+    canvas.drawCircle(
+        const Offset(0, -27), 2, Paint()..color = const Color(0xFFED4677));
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_ScreenSweepPainter old) =>
-      old.progress != progress || old.palette != palette;
-}
-
-class _RemotePainter extends CustomPainter {
-  _RemotePainter(this.led, this.palette);
-
-  final double led; // LED power-on, 0 → 1
-  final _SplashPalette palette;
-
-  static const _width = 120.0;
-  static const _height = 300.0;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.scale(size.width / _width, size.height / _height);
-    final c = canvas;
-    const s = Size(_width, _height);
-
-    final body = RRect.fromRectAndRadius(
-      Offset.zero & s,
-      const Radius.circular(30),
-    );
-
-    // Body
-    c.drawRRect(body, Paint()..color = palette.body);
-    c.drawRRect(
-      body.deflate(0.75),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..color = palette.border,
-    );
-
-    // LEDs (top)
-    _drawLed(c, const Offset(_width / 2 - 16, 28), palette.ledRed);
-    _drawLed(c, const Offset(_width / 2 + 16, 28), palette.ledGreen);
-
-    // D-pad
-    final btn = Paint()..color = palette.button;
-    c.drawCircle(
-      const Offset(_width / 2, 112),
-      36,
-      Paint()..color = palette.dpadOuter,
-    );
-    if (palette.highContrast) {
-      c.drawCircle(
-        const Offset(_width / 2, 112),
-        36,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5
-          ..color = palette.border,
-      );
-    }
-    c.drawCircle(const Offset(_width / 2, 112), 13, btn);
-
-    // Small buttons
-    for (var row = 0; row < 3; row++) {
-      for (var col = 0; col < 3; col++) {
-        c.drawCircle(
-          Offset(_width / 2 + (col - 1) * 30, 176 + row * 30),
-          10,
-          btn,
-        );
-      }
-    }
-
-    // Bottom bar
-    c.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(
-          center: const Offset(_width / 2, 272),
-          width: 50,
-          height: 8,
-        ),
-        const Radius.circular(4),
-      ),
-      btn,
-    );
-    c.restore();
-  }
-
-  void _drawLed(Canvas c, Offset o, Color on) {
-    final k = Curves.easeOut.transform(led);
-    final flicker = (led > 0 && led < 1)
-        ? 0.75 + 0.25 * math.sin(led * 50)
-        : 1.0;
-    final i = (k * flicker).clamp(0.0, 1.0);
-    if (i > 0) {
-      c.drawCircle(
-        o,
-        5 + 14 * i,
-        Paint()
-          ..color = on.withValues(alpha: 0.45 * i)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
-      );
-    }
-    c.drawCircle(o, 5, Paint()..color = Color.lerp(palette.ledOff, on, i)!);
-  }
-
-  @override
-  bool shouldRepaint(_RemotePainter old) =>
-      old.led != led || old.palette != palette;
+  bool shouldRepaint(_SplashArtwork oldDelegate) =>
+      searching != oldDelegate.searching ||
+      foreground != oldDelegate.foreground;
 }

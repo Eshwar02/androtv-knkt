@@ -35,6 +35,7 @@ class RemoteScreen extends StatefulWidget {
     this.discovery,
     this.remote,
     this.autoDiscover,
+    this.initialDiscovery,
     super.key,
   });
 
@@ -46,6 +47,9 @@ class RemoteScreen extends StatefulWidget {
 
   /// Defaults to true on Android, where the app runs and mDNS is available.
   final bool? autoDiscover;
+
+  /// A scan already started by the welcome screen.
+  final Future<List<TvDevice>>? initialDiscovery;
 
   @override
   State<RemoteScreen> createState() => _RemoteScreenState();
@@ -110,7 +114,8 @@ class _RemoteScreenState extends State<RemoteScreen>
     unawaited(_checkGyroscope());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final autoDiscover = widget.autoDiscover ?? Platform.isAndroid;
+      final autoDiscover = widget.initialDiscovery != null ||
+          (widget.autoDiscover ?? Platform.isAndroid);
       if (autoDiscover) unawaited(_scanForTvs(automatic: true));
     });
   }
@@ -458,11 +463,12 @@ class _RemoteScreenState extends State<RemoteScreen>
       List<TvDevice> exposed = const [];
       Object? discoveryError;
       try {
-        exposed = await _discovery.discover(
-          scanDuration: automatic
-              ? const Duration(seconds: 3)
-              : const Duration(seconds: 4),
-        );
+        exposed = await ((automatic ? widget.initialDiscovery : null) ??
+            _discovery.discover(
+              scanDuration: automatic
+                  ? const Duration(seconds: 3)
+                  : const Duration(seconds: 4),
+            ));
       } catch (error) {
         discoveryError = error;
       }

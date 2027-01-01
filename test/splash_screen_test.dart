@@ -1,7 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tvremote/app_settings.dart';
+import 'package:tvremote/models/tv_device.dart';
 import 'package:tvremote/screens/splash_screen.dart';
+import 'package:tvremote/services/tv_discovery.dart';
+
+class _PendingDiscovery extends TvDiscovery {
+  final result = Completer<List<TvDevice>>();
+  int calls = 0;
+
+  @override
+  Future<List<TvDevice>> discover({
+    Duration scanDuration = const Duration(seconds: 4),
+  }) {
+    calls++;
+    return result.future;
+  }
+}
 
 void main() {
   AppSettings settings() =>
@@ -28,13 +45,14 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Swipe up'), findsOneWidget);
+    expect(find.text('Get Started'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tap opens the remote and reduced motion skips the loop', (
+  testWidgets('Get Started shows search until discovery completes', (
     tester,
   ) async {
+    final discovery = _PendingDiscovery();
     await tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
@@ -42,16 +60,22 @@ void main() {
             size: Size(800, 600),
             disableAnimations: true,
           ),
-          child: SplashScreen(settings: settings()),
+          child: SplashScreen(settings: settings(), discovery: discovery),
         ),
       ),
     );
 
-    expect(find.text('Swipe up or tap to open the remote'), findsOneWidget);
-    await tester.tap(find.text('Tap to open remote'));
+    await tester.tap(find.text('Get Started'));
+    await tester.pump();
+    expect(find.text('Searching your network for smart TVs…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('TV Remote'), findsNothing);
+
+    discovery.result.complete([]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('TV Remote'), findsOneWidget);
+    expect(discovery.calls, 1);
   });
 }
