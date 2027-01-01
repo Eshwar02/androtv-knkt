@@ -35,9 +35,9 @@ enum RemoteKey {
   mediaPrevious(88),
   mediaRewind(89),
   mediaFastForward(90),
-  mute(91),
   pageUp(92),
   pageDown(93),
+  mute(164),
   info(165),
   channelUp(166),
   channelDown(167),
@@ -99,6 +99,8 @@ class IncomingTvMessage {
     this.imeCounter,
     this.imeFieldCounter,
     this.currentAppPackage,
+    this.powerOn,
+    this.volumeMuted,
   });
 
   final int? supportedFeatures;
@@ -112,6 +114,8 @@ class IncomingTvMessage {
   final int? imeCounter;
   final int? imeFieldCounter;
   final String? currentAppPackage;
+  final bool? powerOn;
+  final bool? volumeMuted;
 }
 
 class GoogleTvProtocol {
@@ -242,6 +246,8 @@ class GoogleTvProtocol {
     int? imeCounter;
     int? imeFieldCounter;
     String? currentAppPackage;
+    bool? powerOn;
+    bool? volumeMuted;
 
     final reader = CodedBufferReader(message);
     while (!reader.isAtEnd()) {
@@ -290,6 +296,11 @@ class GoogleTvProtocol {
           }
         case 30:
           voiceSessionId = _readInt32Field(nested, 1);
+        case 40:
+          // Proto3 may omit an explicit false inside a status message.
+          powerOn = (_readInt32Field(nested, 1) ?? 0) != 0;
+        case 50:
+          volumeMuted = (_readInt32Field(nested, 8) ?? 0) != 0;
       }
     }
 
@@ -305,6 +316,8 @@ class GoogleTvProtocol {
       imeCounter: imeCounter,
       imeFieldCounter: imeFieldCounter,
       currentAppPackage: currentAppPackage,
+      powerOn: powerOn,
+      volumeMuted: volumeMuted,
     );
   }
 
