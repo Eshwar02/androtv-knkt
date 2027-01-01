@@ -30,7 +30,7 @@ A local-first Android app that turns your phone into a complete **Android TV / G
 
 **Taprol** is a Flutter remote for **Android TV and Google TV** built on the native **Android TV Remote v2** protocol. No TV-side app. No companion service. No accounts. No cloud. Just your phone, your TV, and your local network.
 
-Taprol keeps Remote, Control, Apps, and Cast in a persistent bottom bar. Tap a tab to switch sections and slide the glass highlight to the selected tab. Reduced Motion moves the highlight instantly. Trackpad swipes still send navigation commands to the TV.
+Taprol keeps Remote, Apps, and Cast in a fixed bottom bar, with Settings beside them. Tap a tab to slide into the section. The larger blue highlight marks your current section. Reduce Motion skips both slides. Trackpad swipes still send navigation commands to the TV.
 
 Built carefully for low-end phones:
 - Touchpad navigation works **without any sensors**
@@ -45,7 +45,7 @@ Built carefully for low-end phones:
 | | Feature | What it does |
 |---|---|---|
 | 🎬 | **Welcome and TV search** | Tap **Get Started** to search local Wi-Fi for TVs before opening the remote. |
-| 🎮 | **Digital remote** | D-pad, Select, Back, Home, Power, Mute, Volume, media and voice keys. The Control tab adds a numeric keypad and playback controls. |
+| 🎮 | **Digital remote** | D-pad, Select, Back, Home, Power, Mute, Volume, media and voice keys. Playback controls sit under the main remote. |
 | 📡 | **Multiple TVs** | Open the dropdown in the TV bar to search for devices and pair with them. Each TV has its own connection. A connected TV’s settings let you edit its name, icon, type and brand, or make it the active TV. |
 | 👆 | **Touchpad mode** | Swipe in any direction to send D-pad keys, tap to select, and two-finger scroll to send Page Up/Page Down. Direction-locked and rate-limited. |
 | 🌀 | **Air mouse** | Optional gyroscope input converts natural hand tilt into relative D-pad navigation with deadzone filtering and sensitivity scaling. Shown only if hardware exists. |
@@ -55,7 +55,7 @@ Built carefully for low-end phones:
 | ⌨️ | **Phone keyboard for TV** | Type into the TV's focused text or number field with IME batch edits; shows a helper message and opens the keyboard when the TV requests text entry. |
 | 🧩 | **TV app launcher** | Browse bundled app artwork in Apps, launch supported titles from the phone, or open the TV’s app drawer. |
 | 🕹️ | **Game controls** | On-screen virtual joystick (8-way including diagonals), face/shoulder buttons, Select/Start, haptics, and hold-for-long-press game input. |
-| 🎨 | **Liquid-glass UI** | Translucent surfaces, edge highlights, touch reflections, spring press feedback, light haptics and custom SVG controls. Power and Mute follow TV reports when available. System, Light, Dark, High Contrast and reduced motion are supported. |
+| 🎨 | **Remote UI** | Solid buttons, custom SVG controls, a card-free app grid, and short Android haptic taps. Power and Mute follow TV reports when available. System, Light, Dark, High Contrast and reduced motion are supported. |
 | 🔐 | **Pinned local TLS** | Pair once with the 6-character TV code; the TV certificate is pinned and stored in Android secure storage. Every command stays encrypted on your LAN. |
 
 ---
@@ -137,7 +137,7 @@ Share media or talk to the TV.
 flowchart LR
   subgraph Phone["📱 Android Phone — Flutter + Kotlin"]
     direction TB
-    S["Welcome and TV search"] --> UI["Remote · Control · Apps · Cast"]
+    S["Welcome and TV search"] --> UI["Remote · Apps · Cast"]
     UI --> MAP["Input mappers & detectors<br/>swipe · gyro · flick · joystick · voice"]
     MAP --> PROTO["Remote v2 protobuf<br/>keys · IME · apps · voice · ping"]
     PROTO --> TLS["One pinned TLS session per connected TV"]
@@ -168,7 +168,7 @@ flowchart LR
 | Layer | Technology |
 |---|---|
 | **App framework** | Flutter (Material 3) |
-| **Glass and artwork** | `liquid_glass_fx` for refraction on Power and Mute, `liquid_glass_toolkit` for the dock and press springs, `glass_kit` for frosted sheets and the dock fallback, and `flutter_svg` for controls |
+| **Controls and artwork** | Native Flutter controls and transitions with `flutter_svg` for the supplied remote icons |
 | **Language** | Dart 3 + Kotlin (small Android bridge) |
 | **Transport** | TLS over local network, `dart:io` `SecureSocket` |
 | **Discovery** | mDNS `_androidtvremote2._tcp.local` and optional `_googlecast._tcp.local` via `multicast_dns` |
@@ -245,7 +245,7 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 
 - **TalkBack-friendly** labels and semantics on controls and gesture surfaces.
 - **High-contrast theme** option alongside System, Light, and Dark modes.
-- **Reduced motion** skips the glass press animation and uses a static indicator during startup discovery.
+- **Reduced motion** skips the section and dock transitions and uses a static indicator during startup discovery.
 - **Small-screen safe** layouts with scrollable remote controls, constrained labels, and adaptive splash sizing.
 - **Large text safe** with text scaling handled in layouts.
 
@@ -277,7 +277,7 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 │   │   ├── flick_detector.dart           # Gyro flick -> next/previous slide
 │   │   ├── presenter_pad.dart            # Presenter touch gesture surface
 │   │   └── sensor_input.dart             # Flutter wrapper for gyroscope channel
-│   ├── ui/                              # Glass controls, surfaces and remote layouts
+│   ├── ui/                              # Solid controls, panels and remote layouts
 │   └── services/
 │       ├── tv_discovery.dart             # Remote v2 mDNS discovery
 │       ├── google_tv_identity.dart       # Self-signed RSA client identity
@@ -310,14 +310,14 @@ flutter build apk --debug
 ```
 
 Current checks cover:
-- Liquid-glass remote controls, short labels, small-screen and large-text layouts, high contrast mode
+- Remote controls, short labels, small-screen and large-text layouts, high contrast mode
 - Remote v2 protobuf key encoding, framing, configuration, ping, voice, IME text edits and app launch parsing
 - Cast v2 framing, receiver/media messages, and local HTTP Range media serving
 - Pairing protocol and RSA identity generation
 - Motion mapping, page scrolling, gyroscope math, flick detection, and virtual joystick mapping
 - Splash, keyboard, and apps screens on small high-text-scale layouts + splash navigation
 
-Run device checks for TV reporting, audio capture and shader rendering. Widget tests cannot reproduce real TV responses or measure Android GPU performance.
+Run device checks for TV reporting, audio capture and haptics. Widget tests cannot reproduce real TV responses or measure Android GPU performance.
 
 ---
 
@@ -325,7 +325,7 @@ Run device checks for TV reporting, audio capture and shader rendering. Widget t
 
 - **Target platform:** Android (Flutter project currently contains Android platform files).
 - **Protocol:** Android TV Remote v2. TVs from other ecosystems need their own protocol adapters.
-- **Glass rendering:** Full refraction uses Impeller. The app uses backdrop blur when shader filters are unavailable, and high contrast uses solid surfaces.
+- **Tap vibration:** Android touch vibration must be enabled in system settings. The app uses a short pulse when the phone supports vibration.
 - **Power and mute indicators:** Devices that omit Remote v2 state reports show neutral controls. A successful key send does not predict the new TV state.
 - **Voice:** Depends on the TV exposing its Google Assistant voice service over Remote v2; behavior varies by TV model and firmware.
 - **Pointer cursor:** Remote v2 has no pointer-delta message. Gestures and air mouse map to D-pad/Page/Select keys; a true on-screen cursor or laser overlay would require Bluetooth HID or a companion receiver on the display side.
@@ -344,7 +344,7 @@ Run device checks for TV reporting, audio capture and shader rendering. Widget t
 - [x] D-pad, navigation, media, power, and volume keys
 - [x] Welcome screen and live TV discovery
 - [x] Searchable TV picker, local profiles and multiple TV sessions
-- [x] Glass buttons with TV-reported power and mute states
+- [x] Remote buttons with TV-reported power and mute states
 - [x] Touchpad gestures with rate limiting and direction lock
 - [x] Optional gyroscope air mouse and air flick
 - [x] Presenter mode with slide timer and keep-screen-on
