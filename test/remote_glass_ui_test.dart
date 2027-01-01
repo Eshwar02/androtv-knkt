@@ -145,13 +145,14 @@ void main() {
           brightness: brightness,
         ),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Taprol'), findsOneWidget);
       expect(find.byKey(const Key('remote-power')), findsOneWidget);
       expect(find.byKey(const Key('remote-voice')), findsOneWidget);
       final dock = find.byKey(const Key('remote-dock'));
-      expect(tester.getSize(dock).height, 56);
-      expect(tester.getTopLeft(dock).dy, greaterThan(560));
+      expect(
+          tester.getSize(dock).height, brightness == Brightness.dark ? 76 : 56);
+      expect(tester.getBottomLeft(dock).dy, greaterThan(620));
       expect(find.byKey(const Key('dpad-ok')).hitTestable(), findsOneWidget);
       expect(find.text('Control'), findsNothing);
       await tester.tap(find.text('Apps'));
@@ -209,7 +210,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('Games'), findsNothing);
-    await tester.ensureVisible(find.text('Presenter'));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Presenter'));
     await tester.pump();
     expect(find.text('Prev'), findsOneWidget);
@@ -309,7 +311,7 @@ void main() {
     expect(discovery.scanCalls, 1);
     expect(remote.connectCalls, 1);
     expect(find.text('moto'), findsOneWidget);
-    expect(find.text('Connected'), findsOneWidget);
+    expect(remote.isConnected, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -402,7 +404,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Remote tools'));
+    await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Rename TV'));
     await tester.pumpAndSettle();

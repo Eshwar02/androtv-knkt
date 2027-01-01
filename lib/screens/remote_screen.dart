@@ -25,6 +25,7 @@ import '../services/tv_name_store.dart';
 import '../services/tv_remote_notification.dart';
 import '../services/voice_input.dart';
 import '../ui/dock_selection_track.dart';
+import '../ui/figma_remote_controls.dart';
 import '../ui/tv_button.dart' as tv;
 import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
@@ -48,7 +49,20 @@ enum _RemoteTab {
   final String icon;
 }
 
-enum _RemoteTool { find, rename, keyboard, info, appearance }
+enum _RemoteTool {
+  find,
+  rename,
+  keyboard,
+  info,
+  appearance,
+  cast,
+  presenter,
+  stop,
+  input,
+  menu,
+  tvSettings,
+  exit,
+}
 
 class RemoteScreen extends StatefulWidget {
   const RemoteScreen({
@@ -1002,7 +1016,14 @@ class _RemoteScreenState extends State<RemoteScreen>
                 dark ? const Color(0xFFE2F2FF) : const Color(0xFF123D63),
           );
     final palette = LiquidGlassPalette.of(context);
-    final background = contrast ? colors.surface : colors.surfaceContainerLow;
+    final figmaDark = dark && !contrast;
+    final figmaRemote =
+        figmaDark && _tab == _RemoteTab.remote && _mode == _RemoteMode.buttons;
+    final background = figmaDark
+        ? figmaRemoteBackground
+        : contrast
+            ? colors.surface
+            : colors.surfaceContainerLow;
     return Theme(
       data: theme.copyWith(colorScheme: colors),
       child: AnnotatedRegion<SystemUiOverlayStyle>(
@@ -1013,33 +1034,49 @@ class _RemoteScreenState extends State<RemoteScreen>
         ),
         child: Scaffold(
           backgroundColor: background,
-          bottomNavigationBar: _buildDock(colors),
+          bottomNavigationBar:
+              figmaDark ? _buildFigmaDock() : _buildDock(colors),
           body: SafeArea(
             bottom: false,
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  padding: figmaRemote
+                      ? EdgeInsets.zero
+                      : const EdgeInsets.fromLTRB(14, 8, 14, 0),
                   child: ClipRect(
                     child: SlideTransition(
                       position: _sectionOffset,
                       textDirection: Directionality.of(context),
                       child: RepaintBoundary(
-                        child: Column(
-                          children: [
-                            if (_tab != _RemoteTab.cast) ...[
-                              _buildDeviceStrip(colors),
-                              const SizedBox(height: 10),
-                            ],
-                            Expanded(
-                              child: KeyedSubtree(
-                                key: ValueKey(_tab),
-                                child: _buildSection(palette),
+                        child: figmaRemote
+                            ? MediaQuery.withClampedTextScaling(
+                                maxScaleFactor: 1.4,
+                                child: FigmaRemoteControls(
+                                  header: _buildFigmaDeviceStrip(),
+                                  onKey: _sendPanelKey,
+                                  onVoice: _voiceStarting || _voiceStopping
+                                      ? null
+                                      : () => unawaited(_toggleVoice()),
+                                  voiceListening: _voiceListening,
+                                  modeStrip: _buildFigmaModes(),
+                                ),
+                              )
+                            : Column(
+                                children: [
+                                  if (_tab != _RemoteTab.cast) ...[
+                                    _buildDeviceStrip(colors),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  Expanded(
+                                    child: KeyedSubtree(
+                                      key: ValueKey(_tab),
+                                      child: _buildSection(palette),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
                       ),
                     ),
                   ),
@@ -1050,6 +1087,223 @@ class _RemoteScreenState extends State<RemoteScreen>
         ),
       ),
     );
+  }
+
+  Widget _buildFigmaDeviceStrip() {
+    final device = _selectedDevice;
+    final status = _isScanning ? 'Searching…' : _connectionStatusLabel();
+    final connected = _remote.isConnected;
+    final tvInk = connected ? const Color(0xFF1CB346) : figmaRemoteInk;
+    final muted = _activeSession.volumeMuted;
+    return SizedBox(
+      height: 60,
+      child: Row(
+        children: [
+          SizedBox.square(
+            dimension: 60,
+            child: tv.TvButton(
+              key: const Key('remote-power'),
+              label: 'Power',
+              active: _activeSession.powerOn,
+              onPressed: () => _sendPanelKey(RemoteKey.power),
+              flat: true,
+              child: const FigmaRemoteIcon('SettingsPower'),
+            ),
+          ),
+          Expanded(
+            child: tv.TvButton(
+              label: device == null ? 'Find a TV' : 'Choose a TV',
+              status: status,
+              flat: true,
+              onPressed: () => unawaited(_findTv()),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  FigmaRemoteIcon('IconTv', color: tvInk),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          device?.name ?? appName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 19,
+                            height: 1.15,
+                            fontWeight: FontWeight.bold,
+                            color: tvInk,
+                          ),
+                        ),
+                        if (!connected)
+                          Text(status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  const TextStyle(fontSize: 10, height: 1.2)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const FigmaRemoteIcon('IconDown1'),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 62,
+            height: 60,
+            child: tv.TvButton(
+              key: const Key('remote-mute'),
+              label: 'Mute',
+              active: muted,
+              onPressed: () => _sendPanelKey(RemoteKey.mute),
+              flat: true,
+              child: muted == true
+                  ? const tv.ControlIcon('volume-x', color: figmaRemoteInk)
+                  : const FigmaRemoteIcon('IconVolume'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFigmaModes() => FigmaRemoteModeStrip(
+        onRemote: () => _setMode(_RemoteMode.buttons),
+        onTouchpad: () => _setMode(_RemoteMode.trackpad),
+        onKeyboard: _openKeyboard,
+        touchpadSelected: _mode == _RemoteMode.trackpad,
+      );
+
+  Widget _buildFigmaDock() => SafeArea(
+        top: false,
+        minimum: const EdgeInsets.only(bottom: 10),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 390),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: SizedBox(
+                key: const Key('remote-dock'),
+                height: 76,
+                child: Row(
+                  children: [
+                    for (final (tab, icon) in [
+                      (_RemoteTab.remote, 'IconPhone'),
+                      (_RemoteTab.apps, 'IconGrid'),
+                    ])
+                      Expanded(
+                        child: Semantics(
+                          selected: _tab == tab,
+                          child: tv.TvButton(
+                            label: tab.label,
+                            flat: true,
+                            onPressed: () => _goToTab(tab),
+                            child: FigmaRemoteDockLabel(
+                              label: tab.label,
+                              icon: icon,
+                              selected: _tab == tab,
+                            ),
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: tv.TvButton(
+                        label: 'Settings',
+                        flat: true,
+                        onPressed: () => unawaited(_showAppearance()),
+                        child: const FigmaRemoteDockLabel(
+                          label: 'Settings',
+                          icon: 'IconSettings',
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: PopupMenuButton<_RemoteTool>(
+                        tooltip: 'More',
+                        enableFeedback: false,
+                        onOpened: Haptics.tap,
+                        onSelected: _runRemoteTool,
+                        itemBuilder: (context) => [
+                          const PopupMenuItem(
+                              value: _RemoteTool.cast, child: Text('Cast')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.presenter,
+                              child: Text('Presenter')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.find,
+                              child: Text('Find a TV')),
+                          if (_selectedDevice != null)
+                            const PopupMenuItem(
+                                value: _RemoteTool.rename,
+                                child: Text('Rename TV')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.tvSettings,
+                              child: Text('TV settings')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.keyboard,
+                              child: Text('Phone keyboard')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.info, child: Text('TV info')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.input,
+                              child: Text('TV input')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.menu, child: Text('TV menu')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.stop,
+                              child: Text('Stop media')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.exit,
+                              child: Text('Exit TV app')),
+                        ],
+                        child: FigmaRemoteDockLabel(
+                          label: 'More',
+                          icon: 'Group41200',
+                          selected: _tab == _RemoteTab.cast,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  void _runRemoteTool(_RemoteTool tool) {
+    Haptics.tap();
+    switch (tool) {
+      case _RemoteTool.find:
+        unawaited(_findTv());
+      case _RemoteTool.rename:
+        unawaited(_renameTv());
+      case _RemoteTool.keyboard:
+        _openKeyboard();
+      case _RemoteTool.info:
+        _sendPanelKey(RemoteKey.info);
+      case _RemoteTool.appearance:
+        unawaited(_showAppearance());
+      case _RemoteTool.cast:
+        _goToTab(_RemoteTab.cast);
+      case _RemoteTool.presenter:
+        _goToTab(_RemoteTab.remote);
+        _setMode(_RemoteMode.presenter);
+      case _RemoteTool.stop:
+        _sendPanelKey(RemoteKey.mediaStop);
+      case _RemoteTool.input:
+        _sendPanelKey(RemoteKey.tvInput);
+      case _RemoteTool.menu:
+        _sendPanelKey(RemoteKey.menu);
+      case _RemoteTool.tvSettings:
+        _sendPanelKey(RemoteKey.settings);
+      case _RemoteTool.exit:
+        _sendPanelKey(RemoteKey.exit);
+    }
   }
 
   Widget _buildSection(LiquidGlassPalette palette) => switch (_tab) {
@@ -1233,21 +1487,7 @@ class _RemoteScreenState extends State<RemoteScreen>
                           tooltip: 'Remote tools',
                           enableFeedback: false,
                           onOpened: Haptics.tap,
-                          onSelected: (tool) {
-                            Haptics.tap();
-                            switch (tool) {
-                              case _RemoteTool.find:
-                                unawaited(_findTv());
-                              case _RemoteTool.rename:
-                                unawaited(_renameTv());
-                              case _RemoteTool.keyboard:
-                                _openKeyboard();
-                              case _RemoteTool.info:
-                                _sendPanelKey(RemoteKey.info);
-                              case _RemoteTool.appearance:
-                                unawaited(_showAppearance());
-                            }
-                          },
+                          onSelected: _runRemoteTool,
                           itemBuilder: (context) => [
                             const PopupMenuItem(
                                 value: _RemoteTool.find,
@@ -1321,7 +1561,12 @@ class _RemoteScreenState extends State<RemoteScreen>
     }
     return Column(
       children: [
-        _buildModeSelector(),
+        if (palette.dark &&
+            !palette.highContrast &&
+            _mode == _RemoteMode.trackpad)
+          _buildFigmaModes()
+        else
+          _buildModeSelector(),
         const SizedBox(height: 12),
         Expanded(
           child: switch (_mode) {
@@ -1830,41 +2075,110 @@ class _PairingCodeDialogState extends State<_PairingCodeDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('Pair ${widget.deviceName}'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        maxLength: 6,
-        keyboardType: TextInputType.text,
-        textCapitalization: TextCapitalization.characters,
-        textInputAction: TextInputAction.done,
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
-        ],
-        decoration: InputDecoration(
-          labelText: 'Pairing code',
-          hintText: '6 hexadecimal characters',
-          errorText: _errorText,
+    final theme = Theme.of(context);
+    final highContrast = LiquidGlassTheme.isHighContrast(context);
+    final ink =
+        highContrast ? theme.colorScheme.onSurface : const Color(0xFF404040);
+    final field = highContrast
+        ? theme.colorScheme.surfaceContainerHighest
+        : const Color(0xFFEEEEEE);
+    final pair =
+        highContrast ? theme.colorScheme.primary : const Color(0xFF2163F0);
+
+    return Dialog(
+      backgroundColor: highContrast ? theme.colorScheme.surface : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+      constraints: const BoxConstraints(maxWidth: 248),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 248),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                child: Semantics(
+                  header: true,
+                  label: 'Pair with ${widget.deviceName}',
+                  excludeSemantics: true,
+                  child: Text('Pair New Device',
+                      style: TextStyle(
+                          color: ink,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _controller,
+                autofocus: true,
+                maxLength: 6,
+                style: TextStyle(color: ink, fontSize: 14),
+                keyboardType: TextInputType.text,
+                textCapitalization: TextCapitalization.characters,
+                textInputAction: TextInputAction.done,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
+                ],
+                decoration: InputDecoration(
+                  hintText: 'Code shown on TV',
+                  hintStyle: TextStyle(color: ink),
+                  errorText: _errorText,
+                  errorMaxLines: 2,
+                  counterText: '',
+                  isDense: true,
+                  filled: true,
+                  fillColor: field,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                onChanged: (_) {
+                  if (_errorText != null) setState(() => _errorText = null);
+                },
+                onSubmitted: (_) => _submit(),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          foregroundColor: ink,
+                          backgroundColor:
+                              highContrast ? field : const Color(0xFFDBDBDB),
+                          padding: EdgeInsets.zero),
+                      onPressed: () {
+                        Haptics.tap();
+                        Navigator.of(context).pop();
+                      },
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: pair,
+                          foregroundColor: highContrast
+                              ? theme.colorScheme.onPrimary
+                              : Colors.white,
+                          padding: EdgeInsets.zero),
+                      onPressed: _submit,
+                      child: const Text('Pair'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        onChanged: (_) {
-          if (_errorText != null) setState(() => _errorText = null);
-        },
-        onSubmitted: (_) => _submit(),
       ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            Haptics.tap();
-            Navigator.of(context).pop();
-          },
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('Pair'),
-        ),
-      ],
     );
   }
 }
