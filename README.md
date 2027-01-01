@@ -15,7 +15,7 @@ A local-first Android app that turns your phone into a complete **Android TV / G
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev)
 [![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com)
-[![Remote v2](https://img.shields.io/badge/Protocol-Remote%20v2-137C73?style=for-the-badge)](https://github.com/Eshwar02/androtv-connect)
+[![Remote v2](https://img.shields.io/badge/Protocol-Remote%20v2-137C73?style=for-the-badge)](https://github.com/Eshwar02/androtv-knkt)
 [![Local only](https://img.shields.io/badge/Cloud-None-FF2D2D?style=for-the-badge&logo=icloud&logoColor=white)](#-security--privacy)
 
 <br/>
@@ -196,8 +196,8 @@ flowchart LR
 ### Clone & Run
 
 ```bash
-git clone https://github.com/Eshwar02/androtv-connect.git
-cd androtv-connect
+git clone https://github.com/Eshwar02/androtv-knkt.git
+cd androtv-knkt
 
 flutter pub get
 flutter run
@@ -370,7 +370,7 @@ Contributions are welcome!
 4. Run `flutter analyze` and `flutter test`
 5. Open a pull request with a clear description
 
-Found a bug or have an idea? [Open an issue](https://github.com/Eshwar02/androtv-connect/issues).
+Found a bug or have an idea? [Open an issue](https://github.com/Eshwar02/androtv-knkt/issues).
 
 ---
 
