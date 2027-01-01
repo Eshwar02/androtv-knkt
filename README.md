@@ -30,7 +30,7 @@ A local-first Android app that turns your phone into a complete **Android TV / G
 
 **Taprol** is a Flutter remote for **Android TV and Google TV** built on the native **Android TV Remote v2** protocol. No TV-side app. No companion service. No accounts. No cloud. Just your phone, your TV, and your local network.
 
-Taprol keeps Remote, Control, Apps, and Cast in a persistent bottom bar. Tap a tab to switch sections. Trackpad swipes still send navigation commands to the TV.
+Taprol keeps Remote, Control, Apps, and Cast in a persistent bottom bar. Tap a tab to switch sections and slide the glass highlight to the selected tab. Reduced Motion moves the highlight instantly. Trackpad swipes still send navigation commands to the TV.
 
 Built carefully for low-end phones:
 - Touchpad navigation works **without any sensors**

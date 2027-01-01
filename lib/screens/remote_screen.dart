@@ -22,6 +22,7 @@ import '../services/system_control.dart';
 import '../services/tv_discovery.dart';
 import '../services/tv_name_store.dart';
 import '../services/voice_input.dart';
+import '../ui/dock_selection_track.dart';
 import '../ui/glass_button.dart' as glass;
 import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
@@ -1160,88 +1161,86 @@ class _RemoteScreenState extends State<RemoteScreen>
               refract: true,
               radius: 30,
               padding: const EdgeInsets.all(4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      for (final tab in _RemoteTab.values)
-                        Expanded(
-                          child: tab == _RemoteTab.cast
-                              ? AnimatedBuilder(
-                                  animation: _cast,
-                                  builder: (context, _) => _dockButton(
-                                    label: tab.label,
-                                    icon: _cast.hasCastSession
-                                        ? 'monitor-play'
-                                        : tab.icon,
-                                    selected: _tab == tab,
-                                    onPressed: () => _goToTab(tab),
-                                    colors: colors,
-                                  ),
-                                )
-                              : _dockButton(
+              child: DockSelectionTrack(
+                index: _tab.index,
+                slots: _RemoteTab.values.length + 1,
+                child: Row(
+                  children: [
+                    for (final tab in _RemoteTab.values)
+                      Expanded(
+                        child: tab == _RemoteTab.cast
+                            ? AnimatedBuilder(
+                                animation: _cast,
+                                builder: (context, _) => _dockButton(
                                   label: tab.label,
-                                  icon: tab.icon,
+                                  icon: _cast.hasCastSession
+                                      ? 'monitor-play'
+                                      : tab.icon,
                                   selected: _tab == tab,
                                   onPressed: () => _goToTab(tab),
                                   colors: colors,
                                 ),
-                        ),
-                      Expanded(
-                        child: PopupMenuButton<_RemoteTool>(
-                          tooltip: 'Remote tools',
-                          enableFeedback: false,
-                          onOpened: Haptics.tap,
-                          onSelected: (tool) {
-                            Haptics.tap();
-                            switch (tool) {
-                              case _RemoteTool.find:
-                                unawaited(_findTv());
-                              case _RemoteTool.rename:
-                                unawaited(_renameTv());
-                              case _RemoteTool.keyboard:
-                                _openKeyboard();
-                              case _RemoteTool.info:
-                                _sendPanelKey(RemoteKey.info);
-                              case _RemoteTool.appearance:
-                                unawaited(_showAppearance());
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            const PopupMenuItem(
-                                value: _RemoteTool.find,
-                                child: Text('Find a TV')),
-                            if (_selectedDevice != null)
-                              const PopupMenuItem(
-                                  value: _RemoteTool.rename,
-                                  child: Text('Rename TV')),
-                            PopupMenuItem(
-                              value: _RemoteTool.keyboard,
-                              child: Row(
-                                children: [
-                                  Icon(_imeActive
-                                      ? Icons.keyboard_alt
-                                      : Icons.keyboard_outlined),
-                                  const SizedBox(width: 8),
-                                  const Flexible(child: Text('Phone keyboard')),
-                                ],
+                              )
+                            : _dockButton(
+                                label: tab.label,
+                                icon: tab.icon,
+                                selected: _tab == tab,
+                                onPressed: () => _goToTab(tab),
+                                colors: colors,
                               ),
-                            ),
-                            const PopupMenuItem(
-                                value: _RemoteTool.info,
-                                child: Text('TV info')),
-                            const PopupMenuItem(
-                                value: _RemoteTool.appearance,
-                                child: Text('Appearance settings')),
-                          ],
-                          child: const _DockLabel(
-                              icon: 'settings', label: 'Settings'),
-                        ),
                       ),
-                    ],
-                  ),
-                ],
+                    Expanded(
+                      child: PopupMenuButton<_RemoteTool>(
+                        tooltip: 'Remote tools',
+                        enableFeedback: false,
+                        onOpened: Haptics.tap,
+                        onSelected: (tool) {
+                          Haptics.tap();
+                          switch (tool) {
+                            case _RemoteTool.find:
+                              unawaited(_findTv());
+                            case _RemoteTool.rename:
+                              unawaited(_renameTv());
+                            case _RemoteTool.keyboard:
+                              _openKeyboard();
+                            case _RemoteTool.info:
+                              _sendPanelKey(RemoteKey.info);
+                            case _RemoteTool.appearance:
+                              unawaited(_showAppearance());
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          const PopupMenuItem(
+                              value: _RemoteTool.find,
+                              child: Text('Find a TV')),
+                          if (_selectedDevice != null)
+                            const PopupMenuItem(
+                                value: _RemoteTool.rename,
+                                child: Text('Rename TV')),
+                          PopupMenuItem(
+                            value: _RemoteTool.keyboard,
+                            child: Row(
+                              children: [
+                                Icon(_imeActive
+                                    ? Icons.keyboard_alt
+                                    : Icons.keyboard_outlined),
+                                const SizedBox(width: 8),
+                                const Flexible(child: Text('Phone keyboard')),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                              value: _RemoteTool.info, child: Text('TV info')),
+                          const PopupMenuItem(
+                              value: _RemoteTool.appearance,
+                              child: Text('Appearance settings')),
+                        ],
+                        child: const _DockLabel(
+                            icon: 'settings', label: 'Settings'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1260,8 +1259,7 @@ class _RemoteScreenState extends State<RemoteScreen>
         child: RemoteButton(
           label: label,
           onPressed: onPressed,
-          flat: !selected,
-          color: colors.primaryContainer,
+          flat: true,
           ink: selected ? colors.primary : colors.onSurface,
           radius: 26,
           child: _DockLabel(icon: icon, label: label),
