@@ -469,6 +469,13 @@ class _RemoteScreenState extends State<RemoteScreen>
     if (device == null) return;
     final remote = _activeSession.remote;
     final connected = remote.isConnected;
+    if (!connected) {
+      if (_notificationServiceStarted) {
+        _notificationServiceStarted = false;
+        unawaited(TvRemoteNotification.stop());
+      }
+      return;
+    }
     if (start || !_notificationServiceStarted) {
       _notificationServiceStarted = true;
       unawaited(TvRemoteNotification.start(

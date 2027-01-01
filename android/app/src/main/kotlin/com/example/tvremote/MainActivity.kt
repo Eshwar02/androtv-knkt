@@ -584,6 +584,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) {
+            stopService(Intent(this, TvRemoteNotificationService::class.java))
+        }
         pendingPickResult?.success(null)
         pendingPickResult = null
         stopCapture()
