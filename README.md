@@ -37,6 +37,7 @@ Built carefully for low-end phones:
 - Gyro features appear **only when the phone reports a gyroscope**
 - Key emission is **rate-limited** with deadzones and direction locks
 - Microphone and sensors are **never kept alive in the background**
+- An Android foreground service keeps the TV connection alive while Taprol is in the background and exposes notification controls
 
 ---
 
@@ -57,6 +58,7 @@ Built carefully for low-end phones:
 | 🕹️ | **Game controls** | On-screen virtual joystick (8-way including diagonals), face/shoulder buttons, Select/Start, haptics, and hold-for-long-press game input. |
 | 🎨 | **Remote UI** | Solid buttons, custom SVG controls, a card-free app grid, and short Android haptic taps. Power and Mute follow TV reports when available. System, Light, Dark, High Contrast and reduced motion are supported. |
 | 🔐 | **Pinned local TLS** | Pair once with the 6-character TV code; the TV certificate is pinned and stored in Android secure storage. Every command stays encrypted on your LAN. |
+| 🔔 | **Background TV controls** | When Taprol moves to the background, an ongoing Android notification keeps the remote session available and offers Power, Mute, and Play/Pause actions. Notification permission is requested on Android 13 and newer. |
 
 ---
 
@@ -237,7 +239,7 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 | **Certificate pinning** | The certificate received during pairing is stored in `flutter_secure_storage` and must match on reconnect. |
 | **Least privilege** | Microphone permission is requested only when Assistant is used; recording runs only while listening. |
 | **Lifecycle-aware** | Microphone capture stops when you stop voice search, leave the control, lose the connection, or background the app. |
-| **No background keep-alive** | The app pauses automatic remote reconnect attempts in the background. The local media server runs while serving a cast file. |
+| **Background connection** | An Android connected-device foreground service keeps Taprol visible to Android while the app is in the background. The client answers TV heartbeat pings and reconnects after missed heartbeats. The notification is removed when Taprol returns to the foreground or closes. |
 
 ---
 
@@ -284,6 +286,7 @@ The APK is written to `build/app/outputs/flutter-apk/`.
 │       ├── google_tv_pairing_protocol.dart # Pairing protobuf messages
 │       ├── google_tv_protocol.dart       # Remote v2 protobuf + framing
 │       ├── google_tv_remote_client.dart  # TLS connection, pairing, keys, IME, apps, voice
+│       ├── tv_remote_notification.dart   # Flutter bridge to Android background TV controls
 │       ├── cast_protocol.dart            # Cast v2 protobuf framing
 │       ├── cast_discovery.dart           # `_googlecast._tcp.local` mDNS discovery
 │       ├── cast_client.dart              # Cast v2 TLS receiver/media client
@@ -327,6 +330,7 @@ Run device checks for TV reporting, audio capture and haptics. Widget tests cann
 - **Protocol:** Android TV Remote v2. TVs from other ecosystems need their own protocol adapters.
 - **Tap vibration:** Android touch vibration must be enabled in system settings. The app uses a short pulse when the phone supports vibration.
 - **Power and mute indicators:** Devices that omit Remote v2 state reports show neutral controls. A successful key send does not predict the new TV state.
+- **Notification playback state:** Remote v2 does not report whether video is playing. The notification sends the TV's Play/Pause toggle; Power and Mute labels use TV reports when available.
 - **Voice:** Depends on the TV exposing its Google Assistant voice service over Remote v2; behavior varies by TV model and firmware.
 - **Pointer cursor:** Remote v2 has no pointer-delta message. Gestures and air mouse map to D-pad/Page/Select keys; a true on-screen cursor or laser overlay would require Bluetooth HID or a companion receiver on the display side.
 - **Slide navigation:** Page keys advance slides in presenter apps that accept Page Up/Page Down; video players may interpret them differently.
