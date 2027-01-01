@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'app_brand.dart';
 import 'app_settings.dart';
 import 'screens/splash_screen.dart';
 import 'ui/liquid_glass.dart';
@@ -20,7 +21,7 @@ class TvRemoteApp extends StatelessWidget {
       animation: settings,
       builder: (context, _) {
         return MaterialApp(
-          title: 'TV Remote',
+          title: appName,
           debugShowCheckedModeBanner: false,
           theme: _buildTheme(Brightness.light, settings.highContrast),
           darkTheme: _buildTheme(Brightness.dark, settings.highContrast),
