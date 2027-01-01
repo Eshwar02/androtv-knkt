@@ -23,11 +23,11 @@ import '../services/tv_discovery.dart';
 import '../services/tv_name_store.dart';
 import '../services/voice_input.dart';
 import '../ui/dock_selection_track.dart';
-import '../ui/glass_button.dart' as glass;
+import '../ui/tv_button.dart' as tv;
 import '../ui/haptics.dart';
 import '../ui/liquid_glass.dart';
 import '../ui/remote_controls.dart';
-import '../ui/remote_glass.dart';
+import '../ui/remote_surface.dart';
 import '../ui/remote_panels.dart';
 import 'apps_screen.dart';
 import 'cast_screen.dart';
@@ -38,7 +38,6 @@ enum _RemoteMode { buttons, trackpad, presenter, games }
 
 enum _RemoteTab {
   remote('Remote', 'smartphone'),
-  control('Control', 'grid-3x3'),
   apps('Apps', 'layout-grid'),
   cast('Cast', 'cast');
 
@@ -78,7 +77,7 @@ class RemoteScreen extends StatefulWidget {
 }
 
 class _RemoteScreenState extends State<RemoteScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final TvDiscovery _discovery = widget.discovery ?? TvDiscovery();
   late final _TvSession _firstSession;
   late _TvSession _activeSession;
@@ -98,6 +97,8 @@ class _RemoteScreenState extends State<RemoteScreen>
   bool _pairingInProgress = false;
   _RemoteMode _mode = _RemoteMode.buttons;
   _RemoteTab _tab = _RemoteTab.remote;
+  late final AnimationController _sectionMotion;
+  Animation<Offset> _sectionOffset = const AlwaysStoppedAnimation(Offset.zero);
   bool _gyroAvailable = false;
   bool _gyroEnabled = false;
   DateTime _lastInputHint = DateTime.fromMillisecondsSinceEpoch(0);
@@ -121,6 +122,11 @@ class _RemoteScreenState extends State<RemoteScreen>
   @override
   void initState() {
     super.initState();
+    _sectionMotion = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 225),
+      value: 1,
+    );
     WidgetsBinding.instance.addObserver(this);
     _firstSession = _newSession(widget.remote);
     _activeSession = _firstSession;
@@ -911,6 +917,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       unawaited(session.connection?.cancel());
       if (session.ownsClient) unawaited(session.remote.dispose());
     }
+    _sectionMotion.dispose();
     _cast.dispose();
     super.dispose();
   }
@@ -919,7 +926,22 @@ class _RemoteScreenState extends State<RemoteScreen>
     if (_tab == tab) return;
     if (_mode == _RemoteMode.games) _releaseGameplay();
     if (_voiceRemote != null) unawaited(_stopVoice());
-    setState(() => _tab = tab);
+    final direction = tab.index > _tab.index ? 1.0 : -1.0;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    setState(() {
+      _tab = tab;
+      _sectionOffset = reduceMotion
+          ? const AlwaysStoppedAnimation(Offset.zero)
+          : _sectionMotion.drive(
+              Tween(begin: Offset(0.18 * direction, 0), end: Offset.zero)
+                  .chain(CurveTween(curve: Curves.easeOutCubic)),
+            );
+    });
+    if (reduceMotion) {
+      _sectionMotion.value = 1;
+    } else {
+      _sectionMotion.forward(from: 0);
+    }
     unawaited(SystemControl.setKeepScreenOn(
       tab == _RemoteTab.remote &&
           (_mode == _RemoteMode.presenter || _mode == _RemoteMode.games),
@@ -938,14 +960,14 @@ class _RemoteScreenState extends State<RemoteScreen>
         : theme.colorScheme.copyWith(
             surface: dark ? const Color(0xFF1B1D22) : const Color(0xFFF6F7F9),
             surfaceContainerLow:
-                dark ? const Color(0xFF090A0D) : const Color(0xFFECEEF3),
+                dark ? const Color(0xFF101216) : const Color(0xFFF5F6F8),
             surfaceContainerHigh:
                 dark ? const Color(0xFF272B33) : const Color(0xFFEBEDF2),
             outlineVariant:
                 dark ? const Color(0xFF414651) : const Color(0xFFCBD1DC),
-            primary: dark ? const Color(0xFF8ECFFF) : const Color(0xFF095597),
+            primary: dark ? const Color(0xFF9AC8FF) : const Color(0xFF1454B3),
             primaryContainer:
-                dark ? const Color(0xFF26384A) : const Color(0xFFD5E5F4),
+                dark ? const Color(0xFF223D65) : const Color(0xFFD8E7FF),
             onPrimaryContainer:
                 dark ? const Color(0xFFE2F2FF) : const Color(0xFF123D63),
           );
@@ -959,44 +981,35 @@ class _RemoteScreenState extends State<RemoteScreen>
           statusBarColor: Colors.transparent,
           systemNavigationBarColor: background,
         ),
-        child: BackdropGroup(
-          child: Scaffold(
-            backgroundColor: background,
-            bottomNavigationBar: _buildDock(colors),
-            body: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: contrast
-                    ? null
-                    : RadialGradient(
-                        center: const Alignment(0.35, -0.72),
-                        radius: 1.18,
-                        colors: dark
-                            ? const [
-                                Color(0xFF181E29),
-                                Color(0xFF090A0D),
-                                Color(0xFF06070A)
-                              ]
-                            : const [
-                                Color(0xFFF5F6FA),
-                                Color(0xFFE9EBF1),
-                                Color(0xFFE5EAF3)
-                              ],
-                      ),
-              ),
-              child: SafeArea(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-                      child: Column(
-                        children: [
-                          if (_tab != _RemoteTab.cast) ...[
-                            _buildDeviceStrip(colors),
-                            const SizedBox(height: 10),
+        child: Scaffold(
+          backgroundColor: background,
+          bottomNavigationBar: _buildDock(colors),
+          body: SafeArea(
+            bottom: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: ClipRect(
+                    child: SlideTransition(
+                      position: _sectionOffset,
+                      textDirection: Directionality.of(context),
+                      child: RepaintBoundary(
+                        child: Column(
+                          children: [
+                            if (_tab != _RemoteTab.cast) ...[
+                              _buildDeviceStrip(colors),
+                              const SizedBox(height: 10),
+                            ],
+                            Expanded(
+                              child: KeyedSubtree(
+                                key: ValueKey(_tab),
+                                child: _buildSection(palette),
+                              ),
+                            ),
                           ],
-                          Expanded(child: _buildSection(palette)),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -1011,24 +1024,6 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   Widget _buildSection(LiquidGlassPalette palette) => switch (_tab) {
         _RemoteTab.remote => _buildRemotePage(palette),
-        _RemoteTab.control => Column(
-            children: [
-              _buildModeSelector(_RemoteTab.control),
-              const SizedBox(height: 12),
-              Expanded(
-                child: RemoteKeypadPanel(
-                  onKey: _sendPanelKey,
-                  footer: Column(
-                    children: [
-                      RemoteUtilityControls(onKey: _sendPanelKey),
-                      const SizedBox(height: 14),
-                      _buildAppShortcuts(),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
         _RemoteTab.apps =>
           ChannelsPanel(key: ObjectKey(_remote), remote: _remote),
         _RemoteTab.cast => CastScreen(
@@ -1051,7 +1046,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       children: [
         SizedBox.square(
           dimension: 50,
-          child: glass.GlassButton(
+          child: tv.TvButton(
             key: const Key('remote-power'),
             label: 'Power',
             status: switch (power) {
@@ -1069,7 +1064,6 @@ class _RemoteScreenState extends State<RemoteScreen>
                 : (power == false ? colors.error : colors.onSurfaceVariant),
             circular: true,
             svgIcon: 'power',
-            refract: true,
           ),
         ),
         const SizedBox(width: 9),
@@ -1078,6 +1072,7 @@ class _RemoteScreenState extends State<RemoteScreen>
             height: 50,
             child: RemoteButton(
               label: device == null ? 'Find a TV' : 'Choose a TV',
+              status: device == null ? status : '${device.name}, $status',
               onPressed: _findTv,
               radius: 28,
               child: Padding(
@@ -1103,22 +1098,34 @@ class _RemoteScreenState extends State<RemoteScreen>
                       const SizedBox(width: 6),
                     ],
                     Flexible(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(device?.name ?? appName,
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          Text(status,
+                      child: MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.45,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              device?.name ?? appName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(height: 1.15),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              status,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  fontSize: 10,
-                                  color: colors.onSurfaceVariant)),
-                        ],
+                                height: 1.15,
+                                fontSize: 10,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    const glass.ControlIcon('chevron-down', size: 20),
+                    const tv.ControlIcon('chevron-down', size: 20),
                   ],
                 ),
               ),
@@ -1128,7 +1135,7 @@ class _RemoteScreenState extends State<RemoteScreen>
         const SizedBox(width: 9),
         SizedBox.square(
           dimension: 50,
-          child: glass.GlassButton(
+          child: tv.TvButton(
             key: const Key('remote-mute'),
             label: 'Mute',
             status: switch (muted) {
@@ -1142,7 +1149,6 @@ class _RemoteScreenState extends State<RemoteScreen>
             ink: muted == true ? colors.error : colors.onSurfaceVariant,
             circular: true,
             svgIcon: muted == true ? 'volume-x' : 'volume-2',
-            refract: true,
           ),
         ),
       ],
@@ -1156,90 +1162,93 @@ class _RemoteScreenState extends State<RemoteScreen>
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
-            child: RemoteGlassSurface(
-              blur: true,
-              refract: true,
-              radius: 30,
+            child: RemoteSurface(
+              radius: 20,
               padding: const EdgeInsets.all(4),
-              child: DockSelectionTrack(
-                index: _tab.index,
-                slots: _RemoteTab.values.length + 1,
-                child: Row(
-                  children: [
-                    for (final tab in _RemoteTab.values)
-                      Expanded(
-                        child: tab == _RemoteTab.cast
-                            ? AnimatedBuilder(
-                                animation: _cast,
-                                builder: (context, _) => _dockButton(
+              child: SizedBox(
+                key: const Key('remote-dock'),
+                height: 56,
+                child: DockSelectionTrack(
+                  index: _tab.index,
+                  slots: _RemoteTab.values.length + 1,
+                  child: Row(
+                    children: [
+                      for (final tab in _RemoteTab.values)
+                        Expanded(
+                          child: tab == _RemoteTab.cast
+                              ? AnimatedBuilder(
+                                  animation: _cast,
+                                  builder: (context, _) => _dockButton(
+                                    label: tab.label,
+                                    icon: _cast.hasCastSession
+                                        ? 'monitor-play'
+                                        : tab.icon,
+                                    selected: _tab == tab,
+                                    onPressed: () => _goToTab(tab),
+                                    colors: colors,
+                                  ),
+                                )
+                              : _dockButton(
                                   label: tab.label,
-                                  icon: _cast.hasCastSession
-                                      ? 'monitor-play'
-                                      : tab.icon,
+                                  icon: tab.icon,
                                   selected: _tab == tab,
                                   onPressed: () => _goToTab(tab),
                                   colors: colors,
                                 ),
-                              )
-                            : _dockButton(
-                                label: tab.label,
-                                icon: tab.icon,
-                                selected: _tab == tab,
-                                onPressed: () => _goToTab(tab),
-                                colors: colors,
-                              ),
-                      ),
-                    Expanded(
-                      child: PopupMenuButton<_RemoteTool>(
-                        tooltip: 'Remote tools',
-                        enableFeedback: false,
-                        onOpened: Haptics.tap,
-                        onSelected: (tool) {
-                          Haptics.tap();
-                          switch (tool) {
-                            case _RemoteTool.find:
-                              unawaited(_findTv());
-                            case _RemoteTool.rename:
-                              unawaited(_renameTv());
-                            case _RemoteTool.keyboard:
-                              _openKeyboard();
-                            case _RemoteTool.info:
-                              _sendPanelKey(RemoteKey.info);
-                            case _RemoteTool.appearance:
-                              unawaited(_showAppearance());
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(
-                              value: _RemoteTool.find,
-                              child: Text('Find a TV')),
-                          if (_selectedDevice != null)
+                        ),
+                      Expanded(
+                        child: PopupMenuButton<_RemoteTool>(
+                          tooltip: 'Remote tools',
+                          enableFeedback: false,
+                          onOpened: Haptics.tap,
+                          onSelected: (tool) {
+                            Haptics.tap();
+                            switch (tool) {
+                              case _RemoteTool.find:
+                                unawaited(_findTv());
+                              case _RemoteTool.rename:
+                                unawaited(_renameTv());
+                              case _RemoteTool.keyboard:
+                                _openKeyboard();
+                              case _RemoteTool.info:
+                                _sendPanelKey(RemoteKey.info);
+                              case _RemoteTool.appearance:
+                                unawaited(_showAppearance());
+                            }
+                          },
+                          itemBuilder: (context) => [
                             const PopupMenuItem(
-                                value: _RemoteTool.rename,
-                                child: Text('Rename TV')),
-                          PopupMenuItem(
-                            value: _RemoteTool.keyboard,
-                            child: Row(
-                              children: [
-                                Icon(_imeActive
-                                    ? Icons.keyboard_alt
-                                    : Icons.keyboard_outlined),
-                                const SizedBox(width: 8),
-                                const Flexible(child: Text('Phone keyboard')),
-                              ],
+                                value: _RemoteTool.find,
+                                child: Text('Find a TV')),
+                            if (_selectedDevice != null)
+                              const PopupMenuItem(
+                                  value: _RemoteTool.rename,
+                                  child: Text('Rename TV')),
+                            PopupMenuItem(
+                              value: _RemoteTool.keyboard,
+                              child: Row(
+                                children: [
+                                  Icon(_imeActive
+                                      ? Icons.keyboard_alt
+                                      : Icons.keyboard_outlined),
+                                  const SizedBox(width: 8),
+                                  const Flexible(child: Text('Phone keyboard')),
+                                ],
+                              ),
                             ),
-                          ),
-                          const PopupMenuItem(
-                              value: _RemoteTool.info, child: Text('TV info')),
-                          const PopupMenuItem(
-                              value: _RemoteTool.appearance,
-                              child: Text('Appearance settings')),
-                        ],
-                        child: const _DockLabel(
-                            icon: 'settings', label: 'Settings'),
+                            const PopupMenuItem(
+                                value: _RemoteTool.info,
+                                child: Text('TV info')),
+                            const PopupMenuItem(
+                                value: _RemoteTool.appearance,
+                                child: Text('Appearance settings')),
+                          ],
+                          child: const _DockLabel(
+                              icon: 'settings', label: 'Settings'),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1262,7 +1271,7 @@ class _RemoteScreenState extends State<RemoteScreen>
           flat: true,
           ink: selected ? colors.primary : colors.onSurface,
           radius: 26,
-          child: _DockLabel(icon: icon, label: label),
+          child: _DockLabel(icon: icon, label: label, selected: selected),
         ),
       );
 
@@ -1274,13 +1283,13 @@ class _RemoteScreenState extends State<RemoteScreen>
             ? null
             : () => unawaited(_toggleVoice()),
         voiceListening: _voiceListening,
-        modeSelector: _buildModeSelector(_RemoteTab.remote),
+        modeSelector: _buildModeSelector(),
         shortcuts: _buildAppShortcuts(),
       );
     }
     return Column(
       children: [
-        _buildModeSelector(_RemoteTab.remote),
+        _buildModeSelector(),
         const SizedBox(height: 12),
         Expanded(
           child: switch (_mode) {
@@ -1337,18 +1346,17 @@ class _RemoteScreenState extends State<RemoteScreen>
     return 'Not connected';
   }
 
-  Widget _buildModeSelector(_RemoteTab tab) {
-    const modes = <(_RemoteMode?, String, String?)>[
+  Widget _buildModeSelector() {
+    const modes = [
       (_RemoteMode.buttons, 'Buttons', 'circle-dot'),
       (_RemoteMode.trackpad, 'Trackpad', 'touchpad'),
-      (null, 'Control', null),
       (_RemoteMode.presenter, 'Presenter', 'monitor-play'),
       (_RemoteMode.games, 'Games', 'gamepad-2'),
     ];
+    final colors = Theme.of(context).colorScheme;
     return Align(
-      alignment: Alignment.center,
-      child: RemoteGlassSurface(
-        radius: 24,
+      child: RemoteSurface(
+        radius: 18,
         padding: const EdgeInsets.all(3),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -1357,43 +1365,23 @@ class _RemoteScreenState extends State<RemoteScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final (mode, label, icon) in modes)
-                Builder(
-                  builder: (context) {
-                    final colors = Theme.of(context).colorScheme;
-                    final selected = mode == null
-                        ? tab == _RemoteTab.control
-                        : tab == _RemoteTab.remote && mode == _mode;
-                    return Semantics(
-                      selected: selected,
-                      child: RemoteButton(
-                        label: label,
-                        color: colors.primaryContainer,
-                        ink: selected
-                            ? colors.onPrimaryContainer
-                            : colors.onSurface,
-                        radius: 21,
-                        flat: !selected,
-                        onPressed: () {
-                          if (mode == null) {
-                            _goToTab(_RemoteTab.control);
-                          } else {
-                            _setMode(mode);
-                            if (tab != _RemoteTab.remote) {
-                              _goToTab(_RemoteTab.remote);
-                            }
-                          }
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
-                          child: icon == null ||
-                                  mode == _RemoteMode.presenter ||
-                                  mode == _RemoteMode.games
-                              ? Text(icon == null ? '123' : label)
-                              : glass.ControlIcon(icon, size: 20),
-                        ),
-                      ),
-                    );
-                  },
+                Semantics(
+                  selected: _mode == mode,
+                  child: RemoteButton(
+                    label: label,
+                    color: colors.primary,
+                    ink: _mode == mode ? colors.primary : colors.onSurface,
+                    radius: 14,
+                    flat: _mode != mode,
+                    onPressed: () => _setMode(mode),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: mode == _RemoteMode.presenter ||
+                              mode == _RemoteMode.games
+                          ? Text(label)
+                          : tv.ControlIcon(icon, size: 20),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -2025,31 +2013,48 @@ final _quickApps = [
 ];
 
 class _DockLabel extends StatelessWidget {
-  const _DockLabel({required this.icon, required this.label});
+  const _DockLabel({
+    required this.icon,
+    required this.label,
+    this.selected = false,
+  });
 
   final String icon;
   final String label;
+  final bool selected;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 52,
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+    return Center(
+      child: AnimatedScale(
+        scale: selected ? 1.13 : 1,
+        duration: duration,
+        curve: Curves.easeOutCubic,
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            glass.ControlIcon(icon, size: 20),
-            const SizedBox(height: 3),
+            tv.ControlIcon(icon, size: 20),
+            const SizedBox(height: 4),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(label,
                     style: const TextStyle(
-                        fontSize: 11, fontWeight: FontWeight.w700)),
+                      fontSize: 11,
+                      letterSpacing: 0.12,
+                      fontWeight: FontWeight.w700,
+                    )),
               ),
             ),
           ],
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _TvSession {

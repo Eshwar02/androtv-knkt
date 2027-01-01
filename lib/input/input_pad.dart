@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/google_tv_protocol.dart';
 import '../ui/haptics.dart';
-import '../ui/remote_glass.dart';
+import '../ui/remote_surface.dart';
 import 'gyro_pointer.dart';
 import 'motion_mapper.dart';
 
@@ -155,7 +155,7 @@ class _InputPadState extends State<InputPad> {
         onPointerMove: _onPointerMove,
         onPointerUp: _onPointerUp,
         onPointerCancel: _onPointerCancel,
-        child: RemoteGlassSurface(
+        child: RemoteSurface(
           radius: 26,
           child: CustomPaint(
             painter:

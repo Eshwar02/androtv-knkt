@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/tv_device.dart';
 import '../services/google_tv_remote_client.dart';
 import '../ui/haptics.dart';
-import '../ui/remote_glass.dart';
+import '../ui/remote_surface.dart';
 import '../ui/remote_panels.dart';
 
 class TvProfile {
@@ -134,7 +134,7 @@ class _TvSettingsScreenState extends State<TvSettingsScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               children: [
-                RemoteGlassSurface(
+                RemoteSurface(
                   padding: const EdgeInsets.all(18),
                   child: Form(
                     key: _form,
@@ -287,8 +287,7 @@ class _RenameTvDialogState extends State<RenameTvDialog> {
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
-      child: RemoteGlassSurface(
-        blur: true,
+      child: RemoteSurface(
         padding: const EdgeInsets.all(20),
         child: SingleChildScrollView(
           child: Form(
@@ -457,7 +456,7 @@ class _TvPickerSheetState extends State<TvPickerSheet> {
             device.name.toLowerCase().contains(query) ||
             device.host.contains(query))
         .toList();
-    return _GlassSheet(
+    return _PickerSheet(
       title: 'Choose a TV',
       headerAction: IconButton(
         tooltip: 'Search for TVs',
@@ -674,7 +673,7 @@ class _BrandSheetState extends State<_BrandSheet> {
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final custom = query.isNotEmpty &&
         !brands.any((brand) => brand.toLowerCase() == query.toLowerCase());
-    return _GlassSheet(
+    return _PickerSheet(
       title: 'TV brand',
       child: Column(
         children: [
@@ -711,8 +710,8 @@ class _BrandSheetState extends State<_BrandSheet> {
   }
 }
 
-class _GlassSheet extends StatelessWidget {
-  const _GlassSheet(
+class _PickerSheet extends StatelessWidget {
+  const _PickerSheet(
       {required this.title, required this.child, this.headerAction});
 
   final String title;
@@ -727,8 +726,7 @@ class _GlassSheet extends StatelessWidget {
       minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
       child: Padding(
         padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-        child: RemoteGlassSurface(
-          blur: true,
+        child: RemoteSurface(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
           child: SizedBox(
             height: (media.viewInsets.bottom == 0

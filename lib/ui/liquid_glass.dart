@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'haptics.dart';
 
-/// Marks the app's high-contrast mode and lets glass surfaces fall back to
+/// Marks the app's high-contrast mode and lets controls fall back to
 /// crisp, solid, strongly bordered controls for accessibility.
 @immutable
 class LiquidGlassTheme extends ThemeExtension<LiquidGlassTheme> {
@@ -28,7 +28,7 @@ class LiquidGlassTheme extends ThemeExtension<LiquidGlassTheme> {
 
 enum GlassTone { neutral, purple, orange }
 
-/// Colour palette and helpers for the liquid-glass controls.
+/// Colour palette and helpers for remote controls.
 class LiquidGlassPalette {
   const LiquidGlassPalette({
     required this.dark,
@@ -181,8 +181,7 @@ class LiquidGlassBackground extends StatelessWidget {
   }
 }
 
-/// Frosted glass surface with glossy highlights, soft edges and subtle glow.
-/// Uses layered gradients instead of a `BackdropFilter` for smooth rendering.
+/// Solid surfaces for presenter, games and Cast controls.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     required this.child,
@@ -219,138 +218,25 @@ class GlassSurface extends StatelessWidget {
       );
     }
 
-    final Color? accent = customAccent ??
+    final accent = customAccent ??
         switch (tone) {
-          GlassTone.purple => palette.purple,
-          GlassTone.orange => palette.orange,
+          GlassTone.purple => palette.purpleDeep,
+          GlassTone.orange => palette.orangeDeep,
           GlassTone.neutral => null,
         };
-    final Color top;
-    final Color bottom;
-    final Color border;
-    final Color glow;
-    if (accent != null) {
-      final deep = switch (tone) {
-        GlassTone.orange => palette.orangeDeep,
-        _ => palette.purpleDeep,
-      };
-      top = Color.lerp(accent, Colors.white, pressed ? 0.18 : 0.10)!;
-      bottom = Color.lerp(accent, deep, 0.82)!;
-      border = Colors.white.withValues(alpha: 0.46);
-      glow = customAccent ??
-          switch (tone) {
-            GlassTone.orange => palette.orangeGlow,
-            _ => palette.purpleGlow,
-          };
-    } else {
-      top = pressed
-          ? Color.lerp(palette.glassTop, Colors.white, 0.12)!
-          : palette.glassTop;
-      bottom = pressed
-          ? Color.lerp(palette.glassBottom, palette.purpleDeep, 0.16)!
-          : palette.glassBottom;
-      border = palette.border;
-      glow = palette.purpleGlow;
-    }
-
-    final shadows = <BoxShadow>[
-      if (!pressed)
-        BoxShadow(
-          color: palette.shadow,
-          blurRadius: 16,
-          offset: const Offset(0, 8),
-          spreadRadius: -6,
-        ),
-      if (accent != null && !pressed)
-        BoxShadow(
-          color: glow.withValues(alpha: palette.dark ? 0.26 : 0.18),
-          blurRadius: 20,
-          spreadRadius: -7,
-          offset: const Offset(0, 4),
-        ),
-      if (pressed)
-        BoxShadow(
-          color: glow.withValues(alpha: accent != null ? 0.18 : 0.10),
-          blurRadius: 10,
-          spreadRadius: -4,
-        ),
-    ];
-
+    final surface = accent ?? scheme.surfaceContainerHigh;
     return DecoratedBox(
       decoration: BoxDecoration(
+        color: pressed ? Color.lerp(surface, scheme.onSurface, 0.12) : surface,
         borderRadius: borderRadius,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [top, bottom],
-        ),
-        border: Border.all(color: border, width: 1.2),
-        boxShadow: shadows,
+        border: Border.all(color: scheme.outlineVariant),
       ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.white.withValues(alpha: pressed ? 0.24 : 0.34),
-                        Colors.white.withValues(alpha: 0),
-                        Colors.white.withValues(alpha: 0.04),
-                      ],
-                      stops: const [0, 0.48, 1],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(-0.65, -0.9),
-                      radius: 1.15,
-                      colors: [
-                        Colors.white.withValues(alpha: pressed ? 0.2 : 0.3),
-                        Colors.transparent,
-                      ],
-                      stops: const [0, 0.6],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: borderRadius,
-                    border: Border.all(
-                      color: Colors.white.withValues(
-                        alpha: palette.dark ? 0.16 : 0.55,
-                      ),
-                      width: 1,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Padding(padding: padding, child: child),
-          ],
-        ),
-      ),
+      child: Padding(padding: padding, child: child),
     );
   }
 }
 
-/// Tappable glass button with a subtle press scale and accessible tooltip.
+/// Tappable remote control with a subtle press scale and accessible tooltip.
 class GlassButton extends StatefulWidget {
   const GlassButton({
     required this.onPressed,

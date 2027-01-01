@@ -10,7 +10,6 @@ import 'package:tvremote/services/google_tv_protocol.dart';
 import 'package:tvremote/services/google_tv_remote_client.dart';
 import 'package:tvremote/services/tv_discovery.dart';
 import 'package:tvremote/ui/liquid_glass.dart';
-import 'package:tvremote/ui/remote_panels.dart';
 
 class _FakeDiscovery extends TvDiscovery {
   _FakeDiscovery(this.devices);
@@ -147,22 +146,18 @@ void main() {
       expect(find.text('Taprol'), findsOneWidget);
       expect(find.byKey(const Key('remote-power')), findsOneWidget);
       expect(find.byKey(const Key('remote-voice')), findsOneWidget);
-      await tester.tap(find.text('Control'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('media-play-pause')), findsOneWidget);
-      await tester.fling(
-        find.byType(RemoteKeypadPanel),
-        const Offset(-200, 0),
-        1000,
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('media-play-pause')), findsOneWidget);
+      final dock = find.byKey(const Key('remote-dock'));
+      expect(tester.getSize(dock).height, 56);
+      expect(tester.getTopLeft(dock).dy, greaterThan(560));
+      expect(find.byKey(const Key('dpad-ok')).hitTestable(), findsOneWidget);
+      expect(find.text('Control'), findsNothing);
       await tester.tap(find.text('Apps'));
       await tester.pumpAndSettle();
-      expect(find.text('Netflix'), findsOneWidget);
-      expect(find.text('Control').hitTestable(), findsOneWidget);
+      expect(find.text('Netflix').hitTestable(), findsOneWidget);
+      expect(find.text('Remote').hitTestable(), findsOneWidget);
       await tester.tap(find.text('Remote'));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('dpad-ok')).hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });

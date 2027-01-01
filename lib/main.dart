@@ -60,14 +60,14 @@ class TvRemoteApp extends StatelessWidget {
             );
     } else if (brightness == Brightness.dark) {
       colorScheme = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF8B5CF6),
+        seedColor: const Color(0xFF3789EC),
         brightness: Brightness.dark,
       ).copyWith(
-        primary: const Color(0xFFC084FC),
-        onPrimary: const Color(0xFF230A3D),
-        primaryContainer: const Color(0xFF4C1D95),
-        onPrimaryContainer: const Color(0xFFF3E8FF),
-        secondary: const Color(0xFFFF9A4A),
+        primary: const Color(0xFF9AC8FF),
+        onPrimary: const Color(0xFF0D2A4D),
+        primaryContainer: const Color(0xFF223D65),
+        onPrimaryContainer: const Color(0xFFE8F1FF),
+        secondary: const Color(0xFF91ABC6),
         onSecondary: const Color(0xFF2A1200),
         secondaryContainer: const Color(0xFF7C2D12),
         onSecondaryContainer: const Color(0xFFFFEDD5),
@@ -79,8 +79,8 @@ class TvRemoteApp extends StatelessWidget {
         surfaceContainerHigh: const Color(0xFF1C1C1C),
         surfaceContainerHighest: const Color(0xFF242424),
         onSurfaceVariant: const Color(0xFFBDBDBD),
-        outline: const Color(0xFF9B7BC4),
-        outlineVariant: const Color(0xFF4A2B70),
+        outline: const Color(0xFF8491A5),
+        outlineVariant: const Color(0xFF414956),
         error: const Color(0xFFFF7A6B),
         onError: const Color(0xFF2A0500),
         errorContainer: const Color(0xFF7F1D1D),
@@ -88,14 +88,14 @@ class TvRemoteApp extends StatelessWidget {
       );
     } else {
       colorScheme = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF8B5CF6),
+        seedColor: const Color(0xFF3789EC),
         brightness: Brightness.light,
       ).copyWith(
-        primary: const Color(0xFF6D28D9),
+        primary: const Color(0xFF1454B3),
         onPrimary: Colors.white,
-        primaryContainer: const Color(0xFFEDE0FF),
-        onPrimaryContainer: const Color(0xFF2A1248),
-        secondary: const Color(0xFFEA580C),
+        primaryContainer: const Color(0xFFD8E7FF),
+        onPrimaryContainer: const Color(0xFF133763),
+        secondary: const Color(0xFF4D6682),
         onSecondary: Colors.white,
         secondaryContainer: const Color(0xFFFFE4D1),
         onSecondaryContainer: const Color(0xFF3A1700),
@@ -107,8 +107,8 @@ class TvRemoteApp extends StatelessWidget {
         surfaceContainerHigh: const Color(0xFFECECEC),
         surfaceContainerHighest: const Color(0xFFE5E5E5),
         onSurfaceVariant: const Color(0xFF555555),
-        outline: const Color(0xFF8B6BB5),
-        outlineVariant: const Color(0xFFD6C3F0),
+        outline: const Color(0xFF697587),
+        outlineVariant: const Color(0xFFCAD2DE),
       );
     }
 

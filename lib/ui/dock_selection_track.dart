@@ -1,12 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_toolkit/liquid_glass_toolkit.dart'
-    show LiquidGlassAnimationConfig;
+import 'package:flutter/physics.dart';
 
 import 'liquid_glass.dart';
 
-/// A single sliding highlight painted behind equally spaced dock buttons.
+/// A single sliding selection painted behind equally spaced dock buttons.
 class DockSelectionTrack extends StatefulWidget {
   const DockSelectionTrack({
     required this.index,
@@ -46,11 +45,12 @@ class _DockSelectionTrackState extends State<DockSelectionTrack>
     if (MediaQuery.disableAnimationsOf(context)) {
       _position.value = target;
     } else {
-      LiquidGlassAnimationConfig.snappy.drive(
-        _position,
+      _position.animateWith(SpringSimulation(
+        const SpringDescription(mass: 1, stiffness: 520, damping: 42),
+        _position.value,
         target,
-        velocity: _position.velocity,
-      );
+        _position.velocity,
+      ));
     }
   }
 
@@ -121,59 +121,19 @@ class _DockLensPainter extends CustomPainter {
     final rect = Rect.fromCenter(
       center: Offset(center, size.height / 2),
       width: halfWidth * 2,
-      height: (size.height - 4) * (1 - stretch * 0.24),
+      height: size.height - 2,
     );
     final pill =
         RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2));
-    final paint = Paint();
-    if (contrast) {
-      canvas.drawRRect(pill, paint..color = surface);
-      canvas.drawRRect(
-        pill.deflate(0.8),
-        paint
-          ..color = accent
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
-      );
-      return;
-    }
-
+    final paint = Paint()..color = surface;
+    canvas.drawRRect(pill, paint);
     canvas.drawRRect(
-      pill.shift(const Offset(0, 1.5)),
+      pill.deflate(0.65),
       paint
-        ..color = Colors.black.withValues(alpha: dark ? 0.34 : 0.15)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
-    );
-    canvas.drawRRect(
-      pill,
-      paint
-        ..maskFilter = null
-        ..color = Colors.white
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: dark ? 0.24 : 0.82),
-            surface.withValues(alpha: dark ? 0.55 : 0.74),
-            accent.withValues(alpha: dark ? 0.18 : 0.12),
-          ],
-          stops: const [0, 0.62, 1],
-        ).createShader(rect),
-    );
-    canvas.drawRRect(
-      pill.deflate(0.55),
-      paint
+        ..color =
+            contrast ? accent : accent.withValues(alpha: dark ? 0.62 : 0.37)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.1
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.white.withValues(alpha: dark ? 0.62 : 0.96),
-            Colors.white.withValues(alpha: dark ? 0.11 : 0.34),
-            Colors.white.withValues(alpha: dark ? 0.25 : 0.72),
-          ],
-        ).createShader(rect),
+        ..strokeWidth = contrast ? 1.6 : 1,
     );
   }
 

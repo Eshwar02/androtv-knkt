@@ -208,14 +208,6 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  glass_kit:
-    dependency: "direct main"
-    description:
-      name: glass_kit
-      sha256: "85ca36f825dc257334a4cfb78c1f933c1db80df041311018e79a02fa63160c82"
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.0"
   hooks:
     dependency: transitive
     description:
@@ -312,22 +304,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "5.1.1"
-  liquid_glass_fx:
-    dependency: "direct main"
-    description:
-      name: liquid_glass_fx
-      sha256: "1f128548e0792c6956cc505af08bef622e047fbe2f1abae02975a1901b6a686b"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.0.2"
-  liquid_glass_toolkit:
-    dependency: "direct main"
-    description:
-      name: liquid_glass_toolkit
-      sha256: "8559d77c872089dcec806b71dec44fb0cb8fa01c52e56fbaec3af8ebda160faf"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.0"
   logging:
     dependency: transitive
     description:

@@ -247,36 +247,8 @@ class SoftSurface extends StatelessWidget {
       height: height,
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: colors,
-        ),
-        border: Border.all(color: borderColor, width: 1),
-        boxShadow: [
-          if (!pressed)
-            BoxShadow(
-              color: palette.shadow,
-              blurRadius: 18,
-              offset: const Offset(0, 7),
-              spreadRadius: -4,
-            ),
-          if (!pressed)
-            BoxShadow(
-              color: Colors.white.withValues(
-                alpha: palette.dark ? 0.045 : 0.72,
-              ),
-              blurRadius: 2,
-              offset: const Offset(0, -1),
-            ),
-          if (pressed)
-            BoxShadow(
-              color: palette.shadow.withValues(alpha: 0.38),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-              spreadRadius: -3,
-            ),
-        ],
+        color: colors.last,
+        border: Border.all(color: borderColor),
       ),
       child: ClipRRect(
         borderRadius: borderRadius,

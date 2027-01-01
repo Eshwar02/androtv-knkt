@@ -3,11 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../services/google_tv_protocol.dart';
-import 'glass_button.dart';
-import 'remote_glass.dart';
+import 'tv_button.dart';
+import 'remote_surface.dart';
 
-// Keep existing controls and layouts on the same glass implementation.
-class RemoteButton extends GlassButton {
+// Keep existing controls and layouts on the same solid button implementation.
+class RemoteButton extends TvButton {
   const RemoteButton({
     required super.label,
     required super.onPressed,
@@ -18,6 +18,7 @@ class RemoteButton extends GlassButton {
     super.radius,
     super.circular,
     super.flat,
+    super.status,
     super.key,
   }) : super(tint: color);
 }
@@ -121,6 +122,8 @@ class RemoteButtonsPanel extends StatelessWidget {
               showVoice: true,
             ),
             SizedBox(height: gap),
+            _PlaybackKeys(onKey: onKey),
+            const SizedBox(height: 12),
             shortcuts,
           ],
         );
@@ -195,7 +198,11 @@ class RemoteUtilityControls extends StatelessWidget {
                       children: [
                         _KeyRow(diameter: side, children: [
                           command('Home', 'home', RemoteKey.home),
-                          command('Play or pause', 'play', RemoteKey.playPause),
+                          if (showVoice)
+                            command('Info', 'info', RemoteKey.info)
+                          else
+                            command(
+                                'Play or pause', 'play', RemoteKey.playPause),
                         ]),
                         const SizedBox(height: 10),
                         Expanded(
@@ -278,7 +285,7 @@ class _DirectionDial extends StatelessWidget {
     final target = (size * 0.29).clamp(34.0, 64.0).toDouble();
     return SizedBox.square(
       dimension: size,
-      child: RemoteGlassSurface(
+      child: RemoteSurface(
         radius: size * 0.5,
         padding: EdgeInsets.all(size >= 165 ? 7 : 2),
         child: Stack(
@@ -333,7 +340,7 @@ class _Rocker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RemoteGlassSurface(
+    return RemoteSurface(
       radius: 30,
       padding: const EdgeInsets.all(3),
       child: Column(
@@ -354,44 +361,13 @@ class _Rocker extends StatelessWidget {
   }
 }
 
-class RemoteKeypadPanel extends StatelessWidget {
-  const RemoteKeypadPanel({required this.onKey, this.footer, super.key});
+class _PlaybackKeys extends StatelessWidget {
+  const _PlaybackKeys({required this.onKey});
 
   final ValueChanged<RemoteKey> onKey;
-  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    const colors = [
-      ('A', 'Red', RemoteKey.programRed, Color(0xFFAD244E)),
-      ('B', 'Yellow', RemoteKey.programYellow, Color(0xFFFFC55E)),
-      ('C', 'Green', RemoteKey.programGreen, Color(0xFF267449)),
-      ('D', 'Blue', RemoteKey.programBlue, Color(0xFF2360BA)),
-    ];
-    const rows = [
-      [
-        ('1', '', RemoteKey.digit1),
-        ('2', 'ABC', RemoteKey.digit2),
-        ('3', 'DEF', RemoteKey.digit3)
-      ],
-      [
-        ('4', 'GHI', RemoteKey.digit4),
-        ('5', 'JKL', RemoteKey.digit5),
-        ('6', 'MNO', RemoteKey.digit6)
-      ],
-      [
-        ('7', 'PQRS', RemoteKey.digit7),
-        ('8', 'TUV', RemoteKey.digit8),
-        ('9', 'WXYZ', RemoteKey.digit9)
-      ],
-      [
-        ('TTX', '', RemoteKey.teletext),
-        ('0', '', RemoteKey.digit0),
-        ('PRE-CH', '', RemoteKey.lastChannel)
-      ],
-    ];
     const media = [
       (
         'Rewind',
@@ -410,92 +386,25 @@ class RemoteKeypadPanel extends StatelessWidget {
         'media-next'
       ),
     ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final rowHeight =
-            ((constraints.maxHeight - 168) / 4).clamp(52.0, 74.0).toDouble();
-        return SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            children: [
-              _KeyRow(children: [
-                for (final (letter, name, command, color) in colors)
-                  RemoteButton(
-                    label: '$letter · $name',
-                    onPressed: () => onKey(command),
-                    color: color,
-                    ink: dark
-                        ? Color.lerp(color, Colors.white, 0.72)
-                        : Color.lerp(color, Colors.black, 0.36),
-                    child: Text(letter,
-                        style: const TextStyle(fontWeight: FontWeight.w800)),
-                  ),
-              ]),
-              const SizedBox(height: 20),
-              for (final row in rows) ...[
-                _KeyRow(height: rowHeight, children: [
-                  for (final (number, letters, command) in row)
-                    RemoteButton(
-                      label: switch (command) {
-                        RemoteKey.teletext => 'Teletext',
-                        RemoteKey.lastChannel => 'Previous channel',
-                        _ => number,
-                      },
-                      onPressed: () => onKey(command),
-                      color:
-                          dark ? theme.colorScheme.surfaceContainerHigh : null,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(number,
-                                style: TextStyle(
-                                    fontSize: number.length == 1 ? 23 : 14)),
-                            if (letters.isNotEmpty)
-                              Text(letters,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    letterSpacing: 1,
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  )),
-                          ],
-                        ),
-                      ),
-                    ),
-                ]),
-                const SizedBox(height: 10),
-              ],
-              const SizedBox(height: 10),
-              _KeyRow(children: [
-                for (final (label, icon, command, hold, id) in media)
-                  RemoteButton(
-                    key: Key(id),
-                    label: hold == null
-                        ? label
-                        : '$label · Hold for ${hold == RemoteKey.mediaPrevious ? 'previous' : 'next'}',
-                    onPressed: () => onKey(command),
-                    onLongPress: hold == null ? null : () => onKey(hold),
-                    child: ControlIcon(icon, size: 22),
-                  ),
-              ]),
-              if (footer case final content?) ...[
-                const SizedBox(height: 18),
-                content,
-              ],
-            ],
-          ),
-        );
-      },
-    );
+    return _KeyRow(children: [
+      for (final (label, icon, command, hold, id) in media)
+        RemoteButton(
+          key: Key(id),
+          label: hold == null
+              ? label
+              : '$label · Hold for ${hold == RemoteKey.mediaPrevious ? 'previous' : 'next'}',
+          onPressed: () => onKey(command),
+          onLongPress: hold == null ? null : () => onKey(hold),
+          child: ControlIcon(icon, size: 22),
+        ),
+    ]);
   }
 }
 
 class _KeyRow extends StatelessWidget {
-  const _KeyRow({required this.children, this.height = 52, this.diameter});
+  const _KeyRow({required this.children, this.diameter});
 
   final List<Widget> children;
-  final double height;
   final double? diameter;
 
   @override
@@ -520,7 +429,7 @@ class _KeyRow extends StatelessWidget {
       );
     }
     return SizedBox(
-      height: height,
+      height: 52,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

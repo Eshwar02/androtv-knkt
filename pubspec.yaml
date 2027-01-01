@@ -13,9 +13,6 @@ dependencies:
     sdk: flutter
   flutter_secure_storage: ^9.2.4
   flutter_svg: ^2.6.0
-  glass_kit: ^5.0.0
-  liquid_glass_fx: ^0.0.2
-  liquid_glass_toolkit: ^1.0.0
   multicast_dns: ^0.3.2+7
   protobuf: ^3.1.0
   shared_preferences: ^2.3.2
