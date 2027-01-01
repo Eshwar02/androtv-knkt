@@ -35,6 +35,8 @@ class CastScreen extends StatefulWidget {
     required this.controller,
     this.remote,
     this.connectedDevice,
+    this.sharedMedia,
+    this.onDismissSharedMedia,
     this.embedded = false,
     super.key,
   });
@@ -42,6 +44,8 @@ class CastScreen extends StatefulWidget {
   final CastController controller;
   final GoogleTvRemoteClient? remote;
   final TvDevice? connectedDevice;
+  final SharedCastMedia? sharedMedia;
+  final VoidCallback? onDismissSharedMedia;
   final bool embedded;
 
   @override
@@ -71,9 +75,19 @@ class _CastScreenState extends State<CastScreen> {
         isConnected: true,
       );
       _targets.add(target);
-      _selectedKey = target.key;
+      if (widget.sharedMedia == null) _selectedKey = target.key;
     }
     unawaited(_discover());
+  }
+
+  @override
+  void didUpdateWidget(covariant CastScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sharedMedia?.request != oldWidget.sharedMedia?.request) {
+      _selectedKey = widget.sharedMedia == null && _targets.isNotEmpty
+          ? _targets.first.key
+          : null;
+    }
   }
 
   @override
@@ -87,7 +101,7 @@ class _CastScreenState extends State<CastScreen> {
     for (final target in _targets) {
       if (target.key == _selectedKey) return target;
     }
-    return _targets.first;
+    return widget.sharedMedia == null ? _targets.first : null;
   }
 
   Future<void> _discover() async {
@@ -134,7 +148,9 @@ class _CastScreenState extends State<CastScreen> {
             }
           }
         }
-        _selectedKey ??= _targets.isEmpty ? null : _targets.first.key;
+        if (widget.sharedMedia == null && _targets.isNotEmpty) {
+          _selectedKey ??= _targets.first.key;
+        }
       });
     } catch (error) {
       _showMessage('Cast discovery failed: $error');
@@ -203,26 +219,36 @@ class _CastScreenState extends State<CastScreen> {
     setState(() => _picking = true);
     try {
       final picked = await _picker.pickMedia();
-      if (picked == null) return;
+      if (mounted && picked != null && widget.sharedMedia == null) {
+        await _castFile(picked, target);
+      }
+    } catch (_) {
+      _showMessage('Couldn’t open the file.');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _castFile(PickedMedia media, _CastTarget target) async {
+    final shareRequest = widget.sharedMedia?.request;
+    try {
       await widget.controller.castLocalFile(
         host: target.host,
         port: target.port,
-        file: File(picked.path),
-        name: picked.name,
-        mimeType: picked.mimeType,
+        file: File(media.path),
+        name: media.name,
+        mimeType: media.mimeType,
       );
-      if (mounted) {
+      if (mounted && widget.sharedMedia?.request == shareRequest) {
         setState(() {
           _dragSeconds = null;
           _dragVolume = null;
         });
-        _showMessage('Casting ${picked.name} to ${target.name}.');
+        _showMessage('Casting ${media.name} to ${target.name}.');
         _openPlayer(target.name);
       }
-    } catch (error) {
-      _showMessage('Could not cast file: $error');
-    } finally {
-      if (mounted) setState(() => _picking = false);
+    } catch (_) {
+      _showMessage('Couldn’t cast this file.');
     }
   }
 
@@ -275,7 +301,10 @@ class _CastScreenState extends State<CastScreen> {
               children: [
                 _buildTargetsCard(context),
                 const SizedBox(height: 12),
-                _buildSourceCard(context),
+                if (widget.sharedMedia case final shared?)
+                  _buildSharedMediaCard(context, shared)
+                else
+                  _buildSourceCard(context),
                 const SizedBox(height: 12),
                 if (widget.controller.status.connected ||
                     widget.controller.status.hasMedia ||
@@ -309,6 +338,51 @@ class _CastScreenState extends State<CastScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Cast to TV')),
       body: SafeArea(child: content),
+    );
+  }
+
+  Widget _buildSharedMediaCard(BuildContext context, SharedCastMedia shared) {
+    final media = shared.media;
+    final target = _selectedTarget;
+    final busy = widget.controller.busy || _picking;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Shared media',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss shared media',
+                  onPressed: busy ? null : widget.onDismissSharedMedia,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            Text(media?.name ?? shared.error ?? 'Opening shared media…'),
+            if (media != null) ...[
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: busy || target == null
+                    ? null
+                    : () {
+                        Haptics.tap();
+                        unawaited(_castFile(media, target));
+                      },
+                icon: const Icon(Icons.cast),
+                label: Text(widget.controller.busy ? 'Starting cast…' : 'Cast'),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 

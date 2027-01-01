@@ -1,19 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'app_brand.dart';
 import 'app_settings.dart';
 import 'screens/splash_screen.dart';
+import 'services/cast_media_picker.dart';
 import 'ui/liquid_glass.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await AppSettings.load();
-  runApp(TvRemoteApp(settings: settings));
+  final sharedMedia = ValueNotifier<SharedCastMedia?>(null);
+  unawaited(CastMediaPicker.listenForSharedMedia(
+    (media) => sharedMedia.value = media,
+  ));
+  runApp(TvRemoteApp(settings: settings, sharedMedia: sharedMedia));
 }
 
 class TvRemoteApp extends StatelessWidget {
-  const TvRemoteApp({required this.settings, super.key});
+  const TvRemoteApp({required this.settings, this.sharedMedia, super.key});
 
   final AppSettings settings;
+  final ValueNotifier<SharedCastMedia?>? sharedMedia;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +34,7 @@ class TvRemoteApp extends StatelessWidget {
           theme: _buildTheme(Brightness.light, settings.highContrast),
           darkTheme: _buildTheme(Brightness.dark, settings.highContrast),
           themeMode: settings.themeMode,
-          home: SplashScreen(settings: settings),
+          home: SplashScreen(settings: settings, sharedMedia: sharedMedia),
         );
       },
     );

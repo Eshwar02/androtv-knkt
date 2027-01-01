@@ -13,8 +13,10 @@ import android.hardware.SensorManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationAttributes
@@ -30,6 +32,19 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private var sharedMediaCache: File? = null
+
+        @Synchronized
+        private fun sharedMediaDirectory(cacheDir: File): File =
+            sharedMediaCache ?: File(cacheDir, "shared_cast_media").apply {
+                // Files from a previous process are no longer served by Cast.
+                deleteRecursively()
+                mkdirs()
+                sharedMediaCache = this
+            }
+    }
+
     private val networkChannelName = "tvremote/network"
     private val sensorMethodsName = "tvremote/sensors"
     private val gyroEventsName = "tvremote/gyroscope"
@@ -44,6 +59,7 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var multicastUsers = 0
     private var gyroSink: EventChannel.EventSink? = null
     private var gyroListener: SensorEventListener? = null
     private var voiceSink: EventChannel.EventSink? = null
@@ -61,6 +77,20 @@ class MainActivity : FlutterActivity() {
     private var pendingMicResult: MethodChannel.Result? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingNotificationResult: MethodChannel.Result? = null
+    private var castChannel: MethodChannel? = null
+    private var sharedMediaListenerReady = false
+    private var pendingSharedMedia: Map<String, String>? = null
+    private var sharedMediaRequest = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        receiveSharedMedia(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveSharedMedia(intent)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -152,10 +182,14 @@ class MainActivity : FlutterActivity() {
                             .apply { setReferenceCounted(false) }
                             .also { multicastLock = it }
                         if (!lock.isHeld) lock.acquire()
+                        multicastUsers++
                         result.success(null)
                     }
                     "releaseMulticastLock" -> {
-                        multicastLock?.let { if (it.isHeld) it.release() }
+                        if (multicastUsers > 0) multicastUsers--
+                        if (multicastUsers == 0) {
+                            multicastLock?.let { if (it.isHeld) it.release() }
+                        }
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -242,13 +276,104 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        MethodChannel(messenger, castMethodsName)
-            .setMethodCallHandler { call, result ->
+        castChannel = MethodChannel(messenger, castMethodsName).apply {
+            setMethodCallHandler { call, result ->
                 when (call.method) {
                     "pickMedia" -> pickMedia(result)
+                    "listenForSharedMedia" -> {
+                        sharedMediaListenerReady = true
+                        result.success(null)
+                        sendPendingSharedMedia()
+                    }
                     else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    private fun sendPendingSharedMedia() {
+        val channel = castChannel ?: return
+        val payload = pendingSharedMedia ?: return
+        if (!sharedMediaListenerReady) return
+        pendingSharedMedia = null
+        channel.invokeMethod("sharedMedia", payload)
+    }
+
+    private fun publishSharedMedia(payload: Map<String, String>) {
+        pendingSharedMedia = payload + ("request" to sharedMediaRequest.toString())
+        sendPendingSharedMedia()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun receiveSharedMedia(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val request = ++sharedMediaRequest
+        val uri = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            } ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+        } catch (_: RuntimeException) {
+            null
+        }
+        val mime = intent.type
+        if (uri?.scheme != "content" || mime == null || !isCastMediaType(mime)) {
+            publishSharedMedia(mapOf("error" to "Share a photo, video, or audio file."))
+            return
+        }
+
+        publishSharedMedia(mapOf("loading" to "true"))
+        Thread {
+            val payload = try {
+                copyCastMedia(uri, sharedMediaDirectory(cacheDir), mime)
+            } catch (_: Exception) {
+                mapOf("error" to "Could not open the shared media. Try sharing it again.")
+            }
+            runOnUiThread {
+                if (request == sharedMediaRequest && !isDestroyed) {
+                    publishSharedMedia(payload)
+                } else {
+                    payload["path"]?.let { File(it).delete() }
+                }
+            }
+        }.start()
+    }
+
+    private fun isCastMediaType(mime: String): Boolean =
+        mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
+
+    private fun copyCastMedia(uri: Uri, directory: File, sharedMime: String? = null): Map<String, String> {
+        val resolver = contentResolver
+        val displayName = resolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+        } ?: "media"
+        val resolvedMime = resolver.getType(uri)
+        val mime = if (resolvedMime.isNullOrBlank() || resolvedMime == "application/octet-stream") {
+            sharedMime ?: "application/octet-stream"
+        } else {
+            resolvedMime
+        }
+        require(sharedMime == null || isCastMediaType(mime))
+        val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(120)
+        val file = File.createTempFile("cast_", "_$safeName", directory)
+        try {
+            val input = resolver.openInputStream(uri) ?: error("Unable to open the selected media.")
+            input.use { source ->
+                file.outputStream().use { target -> source.copyTo(target) }
+            }
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
+        return mapOf(
+            "path" to file.absolutePath,
+            "name" to displayName,
+            "mime" to if (mime.endsWith("/*")) "application/octet-stream" else mime,
+        )
     }
 
     private fun pickMedia(result: MethodChannel.Result) {
@@ -283,54 +408,27 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != pickMediaRequestCode) return
         val result = pendingPickResult ?: return
-        pendingPickResult = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
+            pendingPickResult = null
             result.success(null)
             return
         }
-        try {
-            val resolver = contentResolver
-            var displayName = "media"
-            resolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (index >= 0) {
-                        cursor.getString(index)?.let { displayName = it }
+        Thread {
+            try {
+                val directory = File(cacheDir, "cast_media").apply { mkdirs() }
+                directory.listFiles()?.forEach { it.delete() }
+                val payload = copyCastMedia(uri, directory)
+                runOnUiThread {
+                    if (pendingPickResult === result) {
+                        pendingPickResult = null
+                        result.success(payload)
                     }
                 }
-            }
-            val mime = resolver.getType(uri) ?: "application/octet-stream"
-            val safeName = displayName
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .ifBlank { "media" }
-            val directory = File(cacheDir, "cast_media").apply { mkdirs() }
-            directory.listFiles()?.forEach { it.delete() }
-            val file = File(directory, "${System.currentTimeMillis()}_$safeName")
-            Thread {
-                try {
-                    val input = resolver.openInputStream(uri)
-                        ?: error("Unable to open the selected media.")
-                    input.use { source ->
-                        file.outputStream().use { target -> source.copyTo(target) }
-                    }
-                    runOnUiThread {
-                        result.success(
-                            mapOf(
-                                "path" to file.absolutePath,
-                                "name" to displayName,
-                                "mime" to mime,
-                            )
-                        )
-                    }
-                } catch (error: Exception) {
-                    runOnUiThread {
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (pendingPickResult === result) {
+                        pendingPickResult = null
                         result.error(
                             "PICK_FAILED",
                             error.message ?: "Could not read the selected media.",
@@ -338,14 +436,8 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                 }
-            }.start()
-        } catch (error: Exception) {
-            result.error(
-                "PICK_FAILED",
-                error.message ?: "Could not read the selected media.",
-                null,
-            )
-        }
+            }
+        }.start()
     }
 
     @Suppress("DEPRECATION")
@@ -593,6 +685,7 @@ class MainActivity : FlutterActivity() {
         stopGyroscope()
         multicastLock?.let { if (it.isHeld) it.release() }
         multicastLock = null
+        multicastUsers = 0
         super.onDestroy()
     }
 }

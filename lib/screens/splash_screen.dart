@@ -4,15 +4,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
+import '../models/tv_device.dart';
+import '../services/cast_media_picker.dart';
 import '../services/tv_discovery.dart';
 import '../ui/haptics.dart';
 import 'remote_screen.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({required this.settings, this.discovery, super.key});
+  const SplashScreen({
+    required this.settings,
+    this.discovery,
+    this.sharedMedia,
+    super.key,
+  });
 
   final AppSettings settings;
   final TvDiscovery? discovery;
+  final ValueNotifier<SharedCastMedia?>? sharedMedia;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -21,6 +29,25 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen> {
   static const _pink = Color(0xFFE31E58);
   bool _searching = false;
+  bool _leaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.sharedMedia?.addListener(_openSharedMedia);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openSharedMedia());
+  }
+
+  @override
+  void dispose() {
+    widget.sharedMedia?.removeListener(_openSharedMedia);
+    super.dispose();
+  }
+
+  void _openSharedMedia() {
+    if (!mounted || widget.sharedMedia?.value == null) return;
+    _openRemote();
+  }
 
   Future<void> _getStarted() async {
     if (_searching) return;
@@ -38,15 +65,27 @@ class _SplashScreenState extends State<SplashScreen> {
       // The remote consumes the same result and presents any discovery error.
     }
     if (!mounted) return;
+    _openRemote(discovery: discovery, scan: scan, reduceMotion: reduceMotion);
+  }
 
+  void _openRemote({
+    TvDiscovery? discovery,
+    Future<List<TvDevice>>? scan,
+    bool? reduceMotion,
+  }) {
+    if (_leaving) return;
+    _leaving = true;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
         transitionDuration:
-            reduceMotion ? Duration.zero : const Duration(milliseconds: 240),
+            (reduceMotion ?? MediaQuery.disableAnimationsOf(context))
+                ? Duration.zero
+                : const Duration(milliseconds: 240),
         pageBuilder: (context, animation, secondaryAnimation) => RemoteScreen(
           settings: widget.settings,
-          discovery: discovery,
+          discovery: discovery ?? widget.discovery,
           initialDiscovery: scan,
+          sharedMedia: widget.sharedMedia,
         ),
         transitionsBuilder: (context, animation, secondaryAnimation, child) =>
             FadeTransition(opacity: animation, child: child),

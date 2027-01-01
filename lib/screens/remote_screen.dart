@@ -13,6 +13,7 @@ import '../input/presenter_pad.dart';
 import '../input/sensor_input.dart';
 import '../models/tv_device.dart';
 import '../services/cast_controller.dart';
+import '../services/cast_media_picker.dart';
 import '../services/google_tv_protocol.dart';
 import '../services/google_tv_remote_client.dart';
 import '../services/google_tv_identity.dart';
@@ -56,6 +57,7 @@ class RemoteScreen extends StatefulWidget {
     this.createRemote,
     this.autoDiscover,
     this.initialDiscovery,
+    this.sharedMedia,
     super.key,
   });
 
@@ -71,6 +73,7 @@ class RemoteScreen extends StatefulWidget {
 
   /// A scan already started by the welcome screen.
   final Future<List<TvDevice>>? initialDiscovery;
+  final ValueNotifier<SharedCastMedia?>? sharedMedia;
 
   @override
   State<RemoteScreen> createState() => _RemoteScreenState();
@@ -97,6 +100,7 @@ class _RemoteScreenState extends State<RemoteScreen>
   bool _pairingInProgress = false;
   _RemoteMode _mode = _RemoteMode.buttons;
   _RemoteTab _tab = _RemoteTab.remote;
+  String? _sharedMediaRequest;
   late final AnimationController _sectionMotion;
   Animation<Offset> _sectionOffset = const AlwaysStoppedAnimation(Offset.zero);
   bool _gyroAvailable = false;
@@ -131,6 +135,9 @@ class _RemoteScreenState extends State<RemoteScreen>
     TvRemoteNotification.setActionHandler(_handleNotificationAction);
     _firstSession = _newSession(widget.remote);
     _activeSession = _firstSession;
+    _sharedMediaRequest = widget.sharedMedia?.value?.request;
+    if (_sharedMediaRequest != null) _tab = _RemoteTab.cast;
+    widget.sharedMedia?.addListener(_onSharedMedia);
     unawaited(_checkGyroscope());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -138,6 +145,18 @@ class _RemoteScreenState extends State<RemoteScreen>
           (widget.autoDiscover ?? Platform.isAndroid);
       if (autoDiscover) unawaited(_scanAtStartup());
     });
+  }
+
+  void _onSharedMedia() {
+    final shared = widget.sharedMedia?.value;
+    if (shared != null && shared.request != _sharedMediaRequest) {
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) {
+        Navigator.of(context).popUntil((current) => current == route);
+      }
+      _goToTab(_RemoteTab.cast);
+    }
+    setState(() => _sharedMediaRequest = shared?.request);
   }
 
   _TvSession _newSession([GoogleTvRemoteClient? supplied]) {
@@ -572,7 +591,7 @@ class _RemoteScreenState extends State<RemoteScreen>
       if (!mounted || _pickerOpen || _selectedDevice != null) return;
       if (selected != null) {
         await _connect(selected);
-      } else if (devices.isNotEmpty) {
+      } else if (devices.isNotEmpty && widget.sharedMedia?.value == null) {
         await _openDevicePicker(searchOnOpen: false);
       } else if (discoveryError != null) {
         _showMessage('Discovery failed: $discoveryError');
@@ -910,6 +929,7 @@ class _RemoteScreenState extends State<RemoteScreen>
 
   @override
   void dispose() {
+    widget.sharedMedia?.removeListener(_onSharedMedia);
     WidgetsBinding.instance.removeObserver(this);
     unawaited(TvRemoteNotification.stop());
     _voiceTimeout?.cancel();
@@ -1033,6 +1053,8 @@ class _RemoteScreenState extends State<RemoteScreen>
             controller: _cast,
             remote: _remote,
             connectedDevice: _remote.isConnected ? _selectedDevice : null,
+            sharedMedia: widget.sharedMedia?.value,
+            onDismissSharedMedia: () => widget.sharedMedia?.value = null,
             embedded: true,
           ),
       };
